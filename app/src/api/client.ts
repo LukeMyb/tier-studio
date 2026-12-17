@@ -129,6 +129,25 @@ export async function deleteTierList(
   });
 }
 
+export async function saveExportPng(
+  packId: string,
+  dataUrl: string,
+  label?: string,
+): Promise<{ packId: string; filename: string; relativePath: string }> {
+  const url = `/api/packs/${encodeURIComponent(packId)}/exports`;
+  return requestJson<{
+    packId: string;
+    filename: string;
+    relativePath: string;
+  }>(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ dataUrl, label }),
+  });
+}
+
 export function buildIconUrl(baseUrl: string, cacheBust?: number): string {
   if (!cacheBust) {
     return baseUrl;

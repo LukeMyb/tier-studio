@@ -10,13 +10,14 @@ import {
   type DragStartEvent,
 } from '@dnd-kit/core';
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
-import { AlertCircle, FolderOpen, RefreshCw } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { AlertCircle, CheckCircle2, FolderOpen, RefreshCw, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { Header } from './components/Header';
 import { IconCardOverlay } from './components/IconCard';
 import { TierBoard } from './components/TierBoard';
 import { TierModal, type TierModalMode } from './components/TierModal';
 import { UnrankedPool } from './components/UnrankedPool';
+import { useExportPng } from './hooks/useExportPng';
 import { useTierStudio } from './hooks/useTierStudio';
 import type { TierListData } from './types/tier';
 import {
@@ -64,7 +65,18 @@ export default function App() {
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [tierModalMode, setTierModalMode] = useState<TierModalMode | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const dragSnapshotRef = useRef<TierListData | null>(null);
+  const boardRef = useRef<HTMLElement | null>(null);
+  const { isExporting, downloadPng, savePngToExports } = useExportPng();
+
+  useEffect(() => {
+    if (!toastMessage) {
+      return;
+    }
+    const timer = window.setTimeout(() => setToastMessage(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [toastMessage]);
 
   const isUnrankedFiltered = Boolean(searchQuery.trim() || selectedTag);
 
@@ -91,6 +103,44 @@ export default function App() {
     } catch (err: unknown) {
       const message =
         err instanceof Error ? err.message : 'Tier 表の削除に失敗しました';
+      setActionError(message);
+    }
+  };
+
+  const handleDownloadPng = async () => {
+    if (!boardRef.current || !selectedPackId) {
+      return;
+    }
+    setActionError(null);
+    try {
+      const filename = await downloadPng(
+        boardRef.current,
+        selectedPackId,
+        selectedTierId,
+      );
+      setToastMessage(`PNG をダウンロードしました: ${filename}`);
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'PNG の書き出しに失敗しました';
+      setActionError(message);
+    }
+  };
+
+  const handleSavePngToExports = async () => {
+    if (!boardRef.current || !selectedPackId) {
+      return;
+    }
+    setActionError(null);
+    try {
+      const saved = await savePngToExports(
+        boardRef.current,
+        selectedPackId,
+        selectedTierId,
+      );
+      setToastMessage(`保存しました: ${saved.relativePath}`);
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'exports フォルダへの保存に失敗しました';
       setActionError(message);
     }
   };
@@ -201,6 +251,8 @@ export default function App() {
         selectedPackId={selectedPackId}
         selectedTierId={selectedTierId}
         isRescanning={isRescanning}
+        isExporting={isExporting}
+        canExport={Boolean(detail)}
         saveStatus={saveStatus}
         saveError={saveError}
         onSelectPack={handleSelectPack}
@@ -222,9 +274,26 @@ export default function App() {
           void rescan();
         }}
         onRetrySave={retrySave}
+        onDownloadPng={() => void handleDownloadPng()}
+        onSavePngToExports={() => void handleSavePngToExports()}
       />
 
       <main className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6">
+        {toastMessage && (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-800/70 bg-emerald-950/40 px-4 py-2.5 text-sm text-emerald-200">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+              <span>{toastMessage}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setToastMessage(null)}
+              className="rounded p-0.5 text-emerald-300/80 hover:bg-emerald-900/40 hover:text-emerald-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
         {(error || actionError) && (
           <div className="flex items-start justify-between gap-3 rounded-xl border border-red-900/70 bg-red-950/40 p-4 text-sm text-red-200">
             <div className="flex items-start gap-2.5">
@@ -294,6 +363,7 @@ export default function App() {
               <p className="text-sm text-zinc-400">{detail.description}</p>
             )}
             <TierBoard
+              boardRef={boardRef}
               tierList={detail.tierList}
               itemsMap={detail.items}
               cacheBust={scanVersion}

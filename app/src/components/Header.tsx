@@ -2,6 +2,8 @@ import {
   AlertTriangle,
   Check,
   Copy,
+  Download,
+  FolderDown,
   Layers,
   Loader2,
   Plus,
@@ -16,6 +18,8 @@ interface HeaderProps {
   selectedPackId: string | null;
   selectedTierId: string;
   isRescanning: boolean;
+  isExporting: boolean;
+  canExport: boolean;
   saveStatus: SaveStatus;
   saveError: string | null;
   onSelectPack: (packId: string) => void;
@@ -25,6 +29,8 @@ interface HeaderProps {
   onDeleteTier: (tierId: string) => void;
   onRescan: () => void;
   onRetrySave: () => void;
+  onDownloadPng: () => void;
+  onSavePngToExports: () => void;
 }
 
 function SaveStatusBadge({
@@ -85,6 +91,8 @@ export function Header({
   selectedPackId,
   selectedTierId,
   isRescanning,
+  isExporting,
+  canExport,
   saveStatus,
   saveError,
   onSelectPack,
@@ -94,6 +102,8 @@ export function Header({
   onDeleteTier,
   onRescan,
   onRetrySave,
+  onDownloadPng,
+  onSavePngToExports,
 }: HeaderProps) {
   const currentPack = packs.find((p) => p.id === selectedPackId) ?? null;
   const currentTierSummary =
@@ -212,6 +222,39 @@ export function Header({
             />
             <span>アイコン再スキャン</span>
           </button>
+
+          {canExport && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onDownloadPng}
+                disabled={isExporting}
+                className="inline-flex items-center gap-1.5 rounded-md bg-amber-500 px-3 py-1.5 text-sm font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isExporting ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Download className="h-4 w-4" />
+                )}
+                <span>PNG エクスポート</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onSavePngToExports}
+                disabled={isExporting}
+                title={
+                  selectedPackId
+                    ? `packs/${selectedPackId}/exports/ へ直接保存`
+                    : 'exports フォルダへ保存'
+                }
+                className="inline-flex h-8.5 items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-2.5 text-xs font-medium text-zinc-200 transition hover:border-amber-400/70 hover:bg-zinc-800 hover:text-amber-300 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <FolderDown className="h-4 w-4" />
+                <span className="hidden sm:inline">フォルダ保存</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </header>

@@ -1,9 +1,10 @@
 import { Pencil, Plus } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { PackItemInfo, TierListData } from '../types/tier';
 import { TierRow } from './TierRow';
 
 interface TierBoardProps {
+  boardRef?: RefObject<HTMLElement | null>;
   tierList: TierListData;
   itemsMap: Record<string, PackItemInfo>;
   cacheBust?: number;
@@ -15,6 +16,7 @@ interface TierBoardProps {
 }
 
 export function TierBoard({
+  boardRef,
   tierList,
   itemsMap,
   cacheBust,
@@ -60,7 +62,10 @@ export function TierBoard({
   );
 
   return (
-    <section className="rounded-xl border border-zinc-800 bg-zinc-900 shadow-lg">
+    <section
+      ref={boardRef}
+      className="rounded-xl border border-zinc-800 bg-zinc-900 shadow-lg"
+    >
       <div className="flex items-center justify-between gap-3 rounded-t-xl border-b border-zinc-800 bg-zinc-950/70 px-4 py-2.5">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {isEditingTitle ? (

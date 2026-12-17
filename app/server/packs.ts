@@ -671,3 +671,67 @@ export async function deleteTierList(
     tiers,
   };
 }
+
+const PNG_SIGNATURE = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+]);
+
+function formatLocalTimestamp(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return [
+    date.getFullYear(),
+    pad(date.getMonth() + 1),
+    pad(date.getDate()),
+    '-',
+    pad(date.getHours()),
+    pad(date.getMinutes()),
+    pad(date.getSeconds()),
+  ].join('');
+}
+
+function sanitizeExportLabel(label: string | undefined): string {
+  if (!label) {
+    return '';
+  }
+  const withoutControls = Array.from(label)
+    .filter((ch) => {
+      const code = ch.charCodeAt(0);
+      return code > 0x1f && code !== 0x7f;
+    })
+    .join('');
+
+  return withoutControls
+    .trim()
+    .replace(/[<>:"/\\|?*]+/g, '_')
+    .replace(/\s+/g, '_')
+    .replace(/\.+$/g, '')
+    .slice(0, 48);
+}
+
+export async function saveExportPng(
+  rawPackId: string,
+  pngBuffer: Buffer,
+  suggestedLabel?: string,
+): Promise<{ packId: string; filename: string; relativePath: string }> {
+  const { packId, packDir } = await resolveExistingPackDir(rawPackId);
+
+  if (
+    pngBuffer.byteLength < PNG_SIGNATURE.byteLength ||
+    !pngBuffer.subarray(0, PNG_SIGNATURE.byteLength).equals(PNG_SIGNATURE)
+  ) {
+    throw new HttpError(400, 'Invalid PNG image data');
+  }
+
+  const timestamp = formatLocalTimestamp(new Date());
+  const safeLabel = sanitizeExportLabel(suggestedLabel);
+  const filename = safeLabel ? `${timestamp}_${safeLabel}.png` : `${timestamp}.png`;
+  const exportPath = resolveWithin(packDir, 'exports', filename);
+
+  await atomicWriteFile(exportPath, pngBuffer);
+
+  return {
+    packId,
+    filename,
+    relativePath: `packs/${packId}/exports/${filename}`,
+  };
+}
