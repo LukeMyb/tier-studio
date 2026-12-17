@@ -1,0 +1,15 @@
+# Dependencies & build output
+node_modules/
+app/dist/
+
+# Workspace raw materials & exported images
+workspace/sources/
+packs/*/exports/
+
+# Temporary / OS files
+*.tmp
+.DS_Store
+Thumbs.db
+
+# アイコン画像を Git 管理から除外したい場合は下の行のコメントを外してください
+# packs/*/icons/

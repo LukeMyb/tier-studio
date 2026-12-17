@@ -371,3 +371,111 @@ call npm run dev
 - パックの ZIP インポート / エクスポート：packs/<pack-id>/ をそのまま .zip 圧縮・展開する API を足すだけで別 PC への移行や共有が可能。
 - 自動ファイル監視（SSE）：app/server/ で fs.watch を使えば、エージェントが画像を生成した瞬間にボタン操作なしで UI へ自動反映できる。
 - Tauri デスクトップアプリ化：フロントエンドの FS 通信を app/src/api/client.ts に閉じ込めているため、将来ブラウザレスの .exe にしたくなった場合も UI コードをそのまま流用可能。
+
+
+--------------------------------------------------------------------------------
+6. 設計・実装上の補足・改訂事項（実環境向け調整）
+--------------------------------------------------------------------------------
+
+実装にあたり、Windows 環境および Vite 8 / Node.js v24+ に合わせて以下を改訂する。
+
+1. 型チェックと依存パッケージ
+   - app/package.json の devDependencies に @types/node を追加する。
+   - app/tsconfig.node.json の include に "server" を加え、npm run build（tsc -b）時に app/server/ も型チェック対象にする。
+
+2. 起動ランチャー（start.bat / dev.bat）のブラウザ起動タイミング
+   - サーバー起動コマンドより先にブラウザを開くと接続エラー（起動待ち）になりやすいため、本番は server/index.ts に --open オプションを持たせて listen 完了後にブラウザを開く。
+   - 開発時は vite --open を使用する。ポート競合時（EADDRINUSE）は分かりやすいエラーメッセージを出す。
+
+3. Windows 向けアトミック書き込みと日本語ファイル名対応
+   - 一時ファイル名は .<pid>.<timestamp>.<random>.tmp のように一意にし、同一ファイルへの書き込みを直列化＋EPERM/EBUSY 時の短いリトライを行う。
+   - URL の :packId / :tierId / :filename は decodeURIComponent 後にパストラバーサル・Windows 予約名・制御文字を検証する。
+
+4. ローカル API の安全性強化
+   - 変更系 API（PUT / POST / DELETE）では Host / Origin ヘッダーが 127.0.0.1 または localhost であることを検証し、外部サイト経由のローカル CSRF を防ぐ。
+   - リクエストボディにサイズ上限を設ける（JSON / PNG それぞれ適切な上限を設定）。
+
+5. 自動保存・D&D のエッジケース対策
+   - デバウンス待機中にパック・Tier 表を切り替えた場合は直前に即時フラッシュし、タブ離脱時は keepalive で保存する。
+   - 未配置プールを検索・タグで絞り込み中に D&D しても並び順が壊れないように制御する。
+   - ドラッグキャンセル（Esc 等）時の状態復元、パック空時の案内 UI、最後の Tier 表削除ガードを設ける。
+
+
+--------------------------------------------------------------------------------
+7. 段階的実装計画（実装 → 手動テストのサイクル）
+--------------------------------------------------------------------------------
+
+各 Phase ごとに「実装 → ビルド/Lint 確認 → 手動テスト」を 1 サイクルとして進める。
+
+[Phase 0：環境構築・設定ファイル整備（Initial Commit 地点）]
+- 実装対象：
+  - ディレクトリ初期化（app/, packs/, workspace/）
+  - Vite + React + TypeScript + Tailwind CSS v4 + 各種依存パッケージ導入
+  - .gitignore, README.md, packs/README.md, app/vite.config.ts, app/tsconfig.node.json, app/package.json, app/index.html
+- 手動テスト：
+  [ ] app/ で npm run build と npm run lint がエラー 0 で通る
+  [ ] Initial commit を作成する
+
+[Phase 1：ローカル FS API サーバー（読み取り系＋ヘルスチェック）]
+- 実装対象：
+  - app/server/utils.ts（パス検証・MIME・エラー処理・Origin 検証基盤）
+  - app/server/packs.ts（packs/ スキャン・pack.json 読込・icons/ 差分同期）
+  - app/server/index.ts（127.0.0.1:4173 バインド、GET /api/health, GET /api/packs, GET /api/packs/:packId/icons/:filename, GET /api/packs/:packId/tiers/:tierId）
+- 手動テスト：
+  [ ] packs/sample/icons/ にテスト画像（日本語ファイル名含む 2〜3 枚）を配置する
+  [ ] app/ で npm run dev:server を起動する
+  [ ] /api/health が 200 OK を返す
+  [ ] /api/packs で sample パックとアイコン数が返る
+  [ ] /api/packs/sample/icons/<画像名> で画像がブラウザ表示できる（日本語名含む）
+  [ ] /api/packs/sample/tiers/default で初期 S〜D 行＋unrankedOrder に全画像が入った JSON が返る
+  [ ] .. を含む不正パスが 400 で拒否される
+
+[Phase 2：最小表示 UI（パック切替・ボード静的表示・未配置プール・再スキャン）]
+- 実装対象：
+  - app/src/index.css（Tailwind v4）、src/types/tier.ts、src/api/client.ts
+  - Header / TierBoard / TierRow / IconCard / UnrankedPool / App の最小表示版（D&D・保存はまだ未実装）
+- 手動テスト：
+  [ ] app/ で npm run dev を起動し、ブラウザで http://localhost:5173 が開く
+  [ ] パック未配置時は案内 UI、配置時は S〜D 行と未配置プールにアイコンが表示される
+  [ ] 起動中に packs/sample/icons/ へ画像を 1 枚追加／削除し、「再スキャン」ボタンで即反映される
+  [ ] 2 つ目のパック（例: packs/sample-2/icons/）を追加し、ヘッダーからパック切替ができる
+
+[Phase 3：D&D 操作＋ローカル JSON 自動保存（アトミック書き込み）]
+- 実装対象：
+  - サーバー：PUT /api/packs/:packId/tiers/:tierId（アトミック保存・直列化・リトライ・Origin 検証）
+  - フロント：@dnd-kit による D&D（PointerSensor / KeyboardSensor / DragOverlay / 空行ドロップ / キャンセル復元）
+  - フロント：src/hooks/useTierStudio.ts（デバウンス自動保存・切替前フラッシュ・keepalive・保存状態表示）
+- 手動テスト：
+  [ ] 未配置 → Tier行、Tier行 → 別Tier行、同一行内の並び替え、Tier行 → 未配置への戻しが滑らかに動く
+  [ ] 操作後に保存ステータスが「保存済み」になり、packs/sample/tiers/default.json が保存される
+  [ ] ブラウザリロードおよびサーバー再起動後も配置が完全に復元される
+  [ ] 起動中に icons/ へ画像追加→再スキャンで既存配置を壊さず未配置末尾へ追加される（削除画像も安全除外）
+
+[Phase 4：行カスタマイズ・未配置プール機能（検索・タグ・サイズ・ラベル・リセット）]
+- 実装対象：
+  - Tier 行のラベルインライン編集・カラーピッカー（プリセット色付き）・上下移動・行追加・行削除（行内アイコンは未配置へ戻す）・ボードタイトル編集
+  - 未配置プールの検索（名前／タグ）・タグフィルタ・サイズ切替（56/72/96px）・名前ラベル表示 ON/OFF・「すべて未配置に戻す」（確認ダイアログ付き）
+- 手動テスト：
+  [ ] 行ラベル・色・順序変更・行追加・行削除が正しく動作し、リロード後も維持される
+  [ ] packs/sample/pack.json にタグを定義し、名前・タグでの絞り込みと絞り込み中の D&D が壊れず動く
+  [ ] アイコンサイズ・ラベル表示 ON/OFF・「すべて未配置に戻す」が動作し、JSON にも保存される
+
+[Phase 5：複数 Tier 表パターン管理（新規作成・複製・削除・切替）]
+- 実装対象：
+  - サーバー：POST /api/packs/:packId/tiers、DELETE /api/packs/:packId/tiers/:tierId
+  - フロント：TierModal、ヘッダーのパターン選択＋新規作成／複製／削除（最後の 1 つ削除ガード）
+- 手動テスト：
+  [ ] 同一パック内で新規 Tier 表（例: pve）を作成し、default と独立して保存・切替できる
+  [ ] 既存 Tier 表を複製して別名（例: pvp）を作り、互いに影響しないことを確認する
+  [ ] 不要な Tier 表を削除すると tiers/<id>.json が消え、最後の 1 つは誤削除できない
+
+[Phase 6：PNG エクスポート & 本番静的配信 & オンデマンド起動ランチャー]
+- 実装対象：
+  - サーバー：--serve-dist 静的配信（SPA フォールバック）、--open（listen 完了後にブラウザ起動）、POST /api/packs/:packId/exports
+  - フロント：src/hooks/useExportPng.ts（html-to-image、data-export-ignore="true" 除外）、PNG ダウンロード & exports/ 保存
+  - ルート：start.bat、dev.bat
+- 手動テスト：
+  [ ] 編集ボタン等の UI ノイズが含まれない高解像度 PNG がダウンロードできる（および exports/ 保存が動く）
+  [ ] app/ で npm run build 後、start.bat のダブルクリックでサーバー起動後にブラウザが開き全機能が動く
+  [ ] start.bat のコンソールを閉じるとポート 4173 のプロセスが終了し、常駐が残らない
+
