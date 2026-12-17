@@ -535,3 +535,139 @@ export async function saveTierList(
     tierList: normalized,
   };
 }
+
+async function fileExists(targetPath: string): Promise<boolean> {
+  try {
+    await fs.access(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function listExistingTierIdsOnDisk(packDir: string): Promise<string[]> {
+  const tiersDir = resolveWithin(packDir, 'tiers');
+  try {
+    const entries = await fs.readdir(tiersDir, { withFileTypes: true });
+    return entries
+      .filter(
+        (entry) =>
+          entry.isFile() &&
+          !entry.name.startsWith('.') &&
+          entry.name.toLowerCase().endsWith('.json'),
+      )
+      .map((entry) => entry.name.slice(0, -'.json'.length))
+      .filter(Boolean);
+  } catch (err) {
+    if (isEnoent(err)) {
+      return [];
+    }
+    throw err;
+  }
+}
+
+export async function createTierList(
+  rawPackId: string,
+  rawBody: unknown,
+): Promise<{ packId: string; tierId: string; tierList: TierListData }> {
+  const { packId, packDir } = await resolveExistingPackDir(rawPackId);
+
+  if (typeof rawBody !== 'object' || rawBody === null || Array.isArray(rawBody)) {
+    throw new HttpError(400, 'Request body must be a JSON object');
+  }
+
+  const record = rawBody as Record<string, unknown>;
+  if (typeof record.id !== 'string' || !record.id.trim()) {
+    throw new HttpError(400, 'Tier id is required');
+  }
+
+  const trimmedId = record.id.trim();
+  if (trimmedId.toLowerCase().endsWith('.json')) {
+    throw new HttpError(400, 'Tier id must not end with .json');
+  }
+  const tierId = validatePathSegment(trimmedId, 'tierId');
+
+  const targetPath = resolveWithin(packDir, 'tiers', `${tierId}.json`);
+  if (await fileExists(targetPath)) {
+    throw new HttpError(409, `Tier list already exists: ${tierId}`);
+  }
+
+  const existingIds = await listExistingTierIdsOnDisk(packDir);
+  const icons = await listIconFilenames(packDir);
+
+  // If this pack has no saved JSON yet and user creates a non-default pattern,
+  // materialize default.json first so the initial default tier does not disappear.
+  if (existingIds.length === 0 && tierId !== 'default') {
+    const { data: defaultData } = syncTierListWithIcons(null, icons, '総合Tier表');
+    const defaultPath = resolveWithin(packDir, 'tiers', 'default.json');
+    await atomicWriteFile(defaultPath, `${JSON.stringify(defaultData, null, 2)}\n`);
+  }
+
+  const requestedTitle =
+    typeof record.title === 'string' && record.title.trim()
+      ? record.title.trim()
+      : '';
+
+  let nextTierList: TierListData;
+
+  if (typeof record.copyFrom === 'string' && record.copyFrom.trim()) {
+    const sourceDetail = await getTierList(packId, record.copyFrom.trim());
+    const clonedTiers = sourceDetail.tierList.tiers.map((row) => ({
+      ...row,
+      items: [...row.items],
+    }));
+    nextTierList = {
+      schemaVersion: 1,
+      title: requestedTitle || `${sourceDetail.tierList.title} (コピー)`,
+      updatedAt: new Date().toISOString(),
+      settings: { ...sourceDetail.tierList.settings },
+      tiers: clonedTiers,
+      unrankedOrder: [...sourceDetail.tierList.unrankedOrder],
+    };
+  } else {
+    const { data } = syncTierListWithIcons(
+      null,
+      icons,
+      requestedTitle || tierId,
+    );
+    nextTierList = {
+      ...data,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  await atomicWriteFile(targetPath, `${JSON.stringify(nextTierList, null, 2)}\n`);
+
+  return {
+    packId,
+    tierId,
+    tierList: nextTierList,
+  };
+}
+
+export async function deleteTierList(
+  rawPackId: string,
+  rawTierId: string,
+): Promise<{ packId: string; deletedTierId: string; tiers: TierListSummary[] }> {
+  const { packId, packDir } = await resolveExistingPackDir(rawPackId);
+  const tierId = validatePathSegment(rawTierId, 'tierId');
+
+  const existingIds = await listExistingTierIdsOnDisk(packDir);
+  if (existingIds.length <= 1) {
+    throw new HttpError(400, '最後の Tier 表は削除できません');
+  }
+
+  const targetPath = resolveWithin(packDir, 'tiers', `${tierId}.json`);
+  if (!(await fileExists(targetPath))) {
+    throw new HttpError(404, `Tier list not found: ${tierId}`);
+  }
+
+  await fs.unlink(targetPath);
+  const tiers = await listTierSummaries(packDir);
+
+  return {
+    packId,
+    deletedTierId: tierId,
+    tiers,
+  };
+}

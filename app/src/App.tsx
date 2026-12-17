@@ -15,6 +15,7 @@ import { useRef, useState } from 'react';
 import { Header } from './components/Header';
 import { IconCardOverlay } from './components/IconCard';
 import { TierBoard } from './components/TierBoard';
+import { TierModal, type TierModalMode } from './components/TierModal';
 import { UnrankedPool } from './components/UnrankedPool';
 import { useTierStudio } from './hooks/useTierStudio';
 import type { TierListData } from './types/tier';
@@ -54,11 +55,15 @@ export default function App() {
     addTierRow,
     deleteTierRow,
     resetAllToUnranked,
+    createTier,
+    deleteTier,
   } = useTierStudio();
 
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [tierModalMode, setTierModalMode] = useState<TierModalMode | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const dragSnapshotRef = useRef<TierListData | null>(null);
 
   const isUnrankedFiltered = Boolean(searchQuery.trim() || selectedTag);
@@ -75,7 +80,19 @@ export default function App() {
   const handleSelectPack = (packId: string) => {
     setSearchQuery('');
     setSelectedTag(null);
+    setActionError(null);
     void selectPack(packId);
+  };
+
+  const handleDeleteTier = async (tierId: string) => {
+    setActionError(null);
+    try {
+      await deleteTier(tierId);
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'Tier 表の削除に失敗しました';
+      setActionError(message);
+    }
   };
 
   const handleDragStart = (event: DragStartEvent) => {
@@ -175,6 +192,8 @@ export default function App() {
     ? detail.tierList.tiers.reduce((sum, row) => sum + row.items.length, 0)
     : 0;
 
+  const currentPack = packs.find((p) => p.id === selectedPackId) ?? null;
+
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
       <Header
@@ -185,24 +204,42 @@ export default function App() {
         saveStatus={saveStatus}
         saveError={saveError}
         onSelectPack={handleSelectPack}
-        onSelectTier={(tierId) => void selectTier(tierId)}
-        onRescan={() => void rescan()}
+        onSelectTier={(tierId) => {
+          setActionError(null);
+          void selectTier(tierId);
+        }}
+        onOpenCreateTier={() => {
+          setActionError(null);
+          setTierModalMode('create');
+        }}
+        onOpenDuplicateTier={() => {
+          setActionError(null);
+          setTierModalMode('duplicate');
+        }}
+        onDeleteTier={(tierId) => void handleDeleteTier(tierId)}
+        onRescan={() => {
+          setActionError(null);
+          void rescan();
+        }}
         onRetrySave={retrySave}
       />
 
       <main className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6">
-        {error && (
+        {(error || actionError) && (
           <div className="flex items-start justify-between gap-3 rounded-xl border border-red-900/70 bg-red-950/40 p-4 text-sm text-red-200">
             <div className="flex items-start gap-2.5">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
               <div>
-                <p className="font-medium">読み込みエラー</p>
-                <p className="mt-0.5 text-red-300/90">{error}</p>
+                <p className="font-medium">エラー</p>
+                <p className="mt-0.5 text-red-300/90">{actionError ?? error}</p>
               </div>
             </div>
             <button
               type="button"
-              onClick={() => void rescan()}
+              onClick={() => {
+                setActionError(null);
+                void rescan();
+              }}
               className="shrink-0 rounded-md border border-red-700/70 px-3 py-1 text-xs font-medium text-red-100 hover:bg-red-900/40"
             >
               再試行
@@ -296,6 +333,18 @@ export default function App() {
           </DndContext>
         ) : null}
       </main>
+
+      {tierModalMode && selectedPackId && detail && currentPack && (
+        <TierModal
+          mode={tierModalMode}
+          packId={selectedPackId}
+          sourceTierId={selectedTierId}
+          sourceTitle={detail.tierList.title}
+          existingTierIds={currentPack.tiers.map((t) => t.id)}
+          onClose={() => setTierModalMode(null)}
+          onSubmit={createTier}
+        />
+      )}
     </div>
   );
 }

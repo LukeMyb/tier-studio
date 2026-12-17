@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import {
+  createTierList,
+  deleteTierList,
   getPackIconFilePath,
   getTierList,
   listPacks,
@@ -107,7 +109,24 @@ async function handleApiRequest(
     return;
   }
 
-  // GET / PUT /api/packs/:packId/tiers/:tierId
+  // POST /api/packs/:packId/tiers
+  if (
+    segments.length === 4 &&
+    segments[0] === 'api' &&
+    segments[1] === 'packs' &&
+    segments[3] === 'tiers'
+  ) {
+    if (method !== 'POST') {
+      throw new HttpError(405, 'Method Not Allowed');
+    }
+    assertLocalOrigin(req);
+    const body = await readJsonBody(req, MAX_JSON_BODY_BYTES);
+    const created = await createTierList(segments[2], body);
+    sendJson(res, 201, created);
+    return;
+  }
+
+  // GET / PUT / DELETE /api/packs/:packId/tiers/:tierId
   if (
     segments.length === 5 &&
     segments[0] === 'api' &&
@@ -124,6 +143,12 @@ async function handleApiRequest(
       const body = await readJsonBody(req, MAX_JSON_BODY_BYTES);
       const saved = await saveTierList(segments[2], segments[4], body);
       sendJson(res, 200, saved);
+      return;
+    }
+    if (method === 'DELETE') {
+      assertLocalOrigin(req);
+      const deleted = await deleteTierList(segments[2], segments[4]);
+      sendJson(res, 200, deleted);
       return;
     }
     throw new HttpError(405, 'Method Not Allowed');

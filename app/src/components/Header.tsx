@@ -1,9 +1,12 @@
 import {
   AlertTriangle,
   Check,
+  Copy,
   Layers,
   Loader2,
+  Plus,
   RefreshCw,
+  Trash2,
 } from 'lucide-react';
 import type { SaveStatus } from '../hooks/useTierStudio';
 import type { PackSummary } from '../types/tier';
@@ -17,6 +20,9 @@ interface HeaderProps {
   saveError: string | null;
   onSelectPack: (packId: string) => void;
   onSelectTier: (tierId: string) => void;
+  onOpenCreateTier: () => void;
+  onOpenDuplicateTier: () => void;
+  onDeleteTier: (tierId: string) => void;
   onRescan: () => void;
   onRetrySave: () => void;
 }
@@ -83,10 +89,31 @@ export function Header({
   saveError,
   onSelectPack,
   onSelectTier,
+  onOpenCreateTier,
+  onOpenDuplicateTier,
+  onDeleteTier,
   onRescan,
   onRetrySave,
 }: HeaderProps) {
   const currentPack = packs.find((p) => p.id === selectedPackId) ?? null;
+  const currentTierSummary =
+    currentPack?.tiers.find((t) => t.id === selectedTierId) ?? null;
+  const canDeleteTier = Boolean(currentPack && currentPack.tiers.length > 1);
+
+  const handleDeleteClick = () => {
+    if (!canDeleteTier) {
+      return;
+    }
+    const displayLabel = currentTierSummary
+      ? `${currentTierSummary.title} (${currentTierSummary.id})`
+      : selectedTierId;
+    const ok = window.confirm(
+      `Tier 表「${displayLabel}」を削除しますか？\n対応する JSON ファイルが削除されます。`,
+    );
+    if (ok) {
+      onDeleteTier(selectedTierId);
+    }
+  };
 
   return (
     <header className="sticky top-0 z-20 border-b border-zinc-800 bg-zinc-950/90 backdrop-blur">
@@ -124,20 +151,54 @@ export function Header({
           )}
 
           {currentPack && currentPack.tiers.length > 0 && (
-            <label className="flex items-center gap-2 text-xs text-zinc-400">
-              <span>Tier表</span>
-              <select
-                value={selectedTierId}
-                onChange={(e) => onSelectTier(e.target.value)}
-                className="rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-sm text-zinc-100 outline-none focus:border-amber-400"
+            <div className="flex items-center gap-1.5">
+              <label className="flex items-center gap-2 text-xs text-zinc-400">
+                <span>Tier表</span>
+                <select
+                  value={selectedTierId}
+                  onChange={(e) => onSelectTier(e.target.value)}
+                  className="rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-sm text-zinc-100 outline-none focus:border-amber-400"
+                >
+                  {currentPack.tiers.map((tier) => (
+                    <option key={tier.id} value={tier.id}>
+                      {tier.title} ({tier.id})
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <button
+                type="button"
+                onClick={onOpenCreateTier}
+                title="新規 Tier 表を作成"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-zinc-700 bg-zinc-900 text-zinc-300 transition hover:border-amber-400/70 hover:bg-zinc-800 hover:text-amber-300"
               >
-                {currentPack.tiers.map((tier) => (
-                  <option key={tier.id} value={tier.id}>
-                    {tier.title} ({tier.id})
-                  </option>
-                ))}
-              </select>
-            </label>
+                <Plus className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenDuplicateTier}
+                title="現在の Tier 表を複製"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-zinc-700 bg-zinc-900 text-zinc-300 transition hover:border-amber-400/70 hover:bg-zinc-800 hover:text-amber-300"
+              >
+                <Copy className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDeleteClick}
+                disabled={!canDeleteTier}
+                title={
+                  canDeleteTier
+                    ? '現在の Tier 表を削除'
+                    : '最後の 1 つは削除できません'
+                }
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-zinc-700 bg-zinc-900 text-zinc-400 transition hover:border-red-500/60 hover:bg-red-950/50 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-35"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
           )}
 
           <button

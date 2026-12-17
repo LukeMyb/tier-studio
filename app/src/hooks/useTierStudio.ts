@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  createTierList,
+  deleteTierList,
   fetchPacks,
   fetchTierList,
   saveTierList,
@@ -517,6 +519,54 @@ export function useTierStudio() {
     });
   }, [mutateTierList]);
 
+  const createTier = useCallback(
+    async (payload: { id: string; title: string; copyFrom?: string }) => {
+      if (!selectedPackId) {
+        throw new Error('パックが選択されていません');
+      }
+      await flushSave();
+      const created = await createTierList(selectedPackId, payload);
+      const nextPacks = await fetchPacks();
+      setPacks(nextPacks);
+      setError(null);
+      setSaveStatus('idle');
+      setSaveError(null);
+      setSelectedTierId(created.tierId);
+    },
+    [flushSave, selectedPackId],
+  );
+
+  const deleteTier = useCallback(
+    async (tierId: string) => {
+      if (!selectedPackId) {
+        return;
+      }
+      const pending = pendingSaveRef.current;
+      if (
+        pending &&
+        pending.packId === selectedPackId &&
+        pending.tierId === tierId
+      ) {
+        clearDebounceTimer();
+        pendingSaveRef.current = null;
+        saveSeqRef.current += 1;
+      } else {
+        await flushSave();
+      }
+
+      const result = await deleteTierList(selectedPackId, tierId);
+      const nextPacks = await fetchPacks();
+      setPacks(nextPacks);
+      setError(null);
+      setSaveStatus('idle');
+      setSaveError(null);
+
+      const fallbackTierId = result.tiers[0]?.id ?? 'default';
+      setSelectedTierId(fallbackTierId);
+    },
+    [clearDebounceTimer, flushSave, selectedPackId],
+  );
+
   return {
     packs,
     selectedPackId,
@@ -542,5 +592,7 @@ export function useTierStudio() {
     addTierRow,
     deleteTierRow,
     resetAllToUnranked,
+    createTier,
+    deleteTier,
   };
 }

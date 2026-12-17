@@ -2,6 +2,7 @@ import type {
   PackSummary,
   TierDetailResponse,
   TierListData,
+  TierListSummary,
 } from '../types/tier';
 
 export class ApiError extends Error {
@@ -95,6 +96,37 @@ export function saveTierListKeepalive(
     body: JSON.stringify(tierList),
     keepalive: true,
   }).catch(() => undefined);
+}
+
+export async function createTierList(
+  packId: string,
+  payload: { id: string; title: string; copyFrom?: string },
+): Promise<{ packId: string; tierId: string; tierList: TierListData }> {
+  const url = `/api/packs/${encodeURIComponent(packId)}/tiers`;
+  return requestJson<{ packId: string; tierId: string; tierList: TierListData }>(
+    url,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export async function deleteTierList(
+  packId: string,
+  tierId: string,
+): Promise<{ packId: string; deletedTierId: string; tiers: TierListSummary[] }> {
+  const url = `/api/packs/${encodeURIComponent(packId)}/tiers/${encodeURIComponent(tierId)}`;
+  return requestJson<{
+    packId: string;
+    deletedTierId: string;
+    tiers: TierListSummary[];
+  }>(url, {
+    method: 'DELETE',
+  });
 }
 
 export function buildIconUrl(baseUrl: string, cacheBust?: number): string {
