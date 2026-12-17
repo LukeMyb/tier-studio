@@ -1,4 +1,8 @@
-import type { PackSummary, TierDetailResponse } from '../types/tier';
+import type {
+  PackSummary,
+  TierDetailResponse,
+  TierListData,
+} from '../types/tier';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -57,6 +61,40 @@ export async function fetchTierList(
 ): Promise<TierDetailResponse> {
   const url = `/api/packs/${encodeURIComponent(packId)}/tiers/${encodeURIComponent(tierId)}`;
   return requestJson<TierDetailResponse>(url, { signal });
+}
+
+export async function saveTierList(
+  packId: string,
+  tierId: string,
+  tierList: TierListData,
+): Promise<{ packId: string; tierId: string; tierList: TierListData }> {
+  const url = `/api/packs/${encodeURIComponent(packId)}/tiers/${encodeURIComponent(tierId)}`;
+  return requestJson<{ packId: string; tierId: string; tierList: TierListData }>(
+    url,
+    {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(tierList),
+    },
+  );
+}
+
+export function saveTierListKeepalive(
+  packId: string,
+  tierId: string,
+  tierList: TierListData,
+): void {
+  const url = `/api/packs/${encodeURIComponent(packId)}/tiers/${encodeURIComponent(tierId)}`;
+  void fetch(url, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(tierList),
+    keepalive: true,
+  }).catch(() => undefined);
 }
 
 export function buildIconUrl(baseUrl: string, cacheBust?: number): string {

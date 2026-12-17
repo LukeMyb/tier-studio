@@ -1,4 +1,7 @@
+import { useDroppable } from '@dnd-kit/core';
+import { SortableContext, rectSortingStrategy } from '@dnd-kit/sortable';
 import type { PackItemInfo, TierRowData } from '../types/tier';
+import { toContainerDndId } from '../utils/dnd';
 import { IconCard } from './IconCard';
 
 interface TierRowProps {
@@ -29,6 +32,10 @@ export function TierRow({
   showLabels,
   cacheBust,
 }: TierRowProps) {
+  const { setNodeRef, isOver } = useDroppable({
+    id: toContainerDndId(tier.id),
+  });
+
   const textColor = getContrastTextColor(tier.color);
   const minRowHeight = Math.max(iconSize + 16, 80);
 
@@ -45,26 +52,33 @@ export function TierRow({
         {tier.label}
       </div>
 
-      <div
-        style={{ minHeight: minRowHeight }}
-        className="flex flex-1 flex-wrap content-start items-center gap-2 bg-zinc-900/90 p-2"
-      >
-        {tier.items.map((filename) => {
-          const item = itemsMap[filename];
-          if (!item) {
-            return null;
-          }
-          return (
-            <IconCard
-              key={filename}
-              item={item}
-              iconSize={iconSize}
-              showLabels={showLabels}
-              cacheBust={cacheBust}
-            />
-          );
-        })}
-      </div>
+      <SortableContext items={tier.items} strategy={rectSortingStrategy}>
+        <div
+          ref={setNodeRef}
+          style={{ minHeight: minRowHeight }}
+          className={`flex flex-1 flex-wrap content-start items-center gap-2 p-2 transition-colors ${
+            isOver
+              ? 'bg-amber-500/10 ring-2 ring-inset ring-amber-400/70'
+              : 'bg-zinc-900/90'
+          }`}
+        >
+          {tier.items.map((filename) => {
+            const item = itemsMap[filename];
+            if (!item) {
+              return null;
+            }
+            return (
+              <IconCard
+                key={filename}
+                item={item}
+                iconSize={iconSize}
+                showLabels={showLabels}
+                cacheBust={cacheBust}
+              />
+            );
+          })}
+        </div>
+      </SortableContext>
     </div>
   );
 }

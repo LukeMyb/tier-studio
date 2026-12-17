@@ -1,16 +1,24 @@
 import fs from 'node:fs/promises';
 import http from 'node:http';
-import { getPackIconFilePath, getTierList, listPacks } from './packs.ts';
+import {
+  getPackIconFilePath,
+  getTierList,
+  listPacks,
+  saveTierList,
+} from './packs.ts';
 import {
   HttpError,
   PACKS_DIR,
+  assertLocalOrigin,
   getMimeType,
+  readJsonBody,
   sendError,
   sendJson,
 } from './utils.ts';
 
 const HOST = '127.0.0.1';
 const DEFAULT_PORT = 4173;
+const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
 
 function parsePort(argv: string[]): number {
   const portFlagIndex = argv.indexOf('--port');
@@ -99,19 +107,26 @@ async function handleApiRequest(
     return;
   }
 
-  // GET /api/packs/:packId/tiers/:tierId
+  // GET / PUT /api/packs/:packId/tiers/:tierId
   if (
     segments.length === 5 &&
     segments[0] === 'api' &&
     segments[1] === 'packs' &&
     segments[3] === 'tiers'
   ) {
-    if (method !== 'GET') {
-      throw new HttpError(405, 'Method Not Allowed');
+    if (method === 'GET') {
+      const detail = await getTierList(segments[2], segments[4]);
+      sendJson(res, 200, detail);
+      return;
     }
-    const detail = await getTierList(segments[2], segments[4]);
-    sendJson(res, 200, detail);
-    return;
+    if (method === 'PUT') {
+      assertLocalOrigin(req);
+      const body = await readJsonBody(req, MAX_JSON_BODY_BYTES);
+      const saved = await saveTierList(segments[2], segments[4], body);
+      sendJson(res, 200, saved);
+      return;
+    }
+    throw new HttpError(405, 'Method Not Allowed');
   }
 
   throw new HttpError(404, 'Not Found');

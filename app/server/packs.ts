@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   HttpError,
   PACKS_DIR,
+  atomicWriteFile,
   isImageFilename,
   resolveWithin,
   validatePathSegment,
@@ -497,5 +498,40 @@ export async function getTierList(
     items: buildItemsMap(packId, icons, meta),
     tierList,
     synced,
+  };
+}
+
+export async function saveTierList(
+  rawPackId: string,
+  rawTierId: string,
+  rawBody: unknown,
+): Promise<{ packId: string; tierId: string; tierList: TierListData }> {
+  const { packId, packDir } = await resolveExistingPackDir(rawPackId);
+  const tierId = validatePathSegment(rawTierId, 'tierId');
+
+  if (typeof rawBody !== 'object' || rawBody === null || Array.isArray(rawBody)) {
+    throw new HttpError(400, 'Tier list payload must be a JSON object');
+  }
+
+  const record = rawBody as Record<string, unknown>;
+  if (!Array.isArray(record.tiers)) {
+    throw new HttpError(400, 'Tier list payload must include a tiers array');
+  }
+
+  const icons = await listIconFilenames(packDir);
+  const fallbackTitle = tierId === 'default' ? '総合Tier表' : tierId;
+  const { data } = syncTierListWithIcons(record, icons, fallbackTitle);
+  const normalized: TierListData = {
+    ...data,
+    updatedAt: new Date().toISOString(),
+  };
+
+  const tierPath = resolveWithin(packDir, 'tiers', `${tierId}.json`);
+  await atomicWriteFile(tierPath, `${JSON.stringify(normalized, null, 2)}\n`);
+
+  return {
+    packId,
+    tierId,
+    tierList: normalized,
   };
 }

@@ -1,163 +1,153 @@
+import {
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragOverEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core';
+import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { AlertCircle, FolderOpen, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
-import { fetchPacks, fetchTierList } from './api/client';
+import { useRef, useState } from 'react';
 import { Header } from './components/Header';
+import { IconCardOverlay } from './components/IconCard';
 import { TierBoard } from './components/TierBoard';
 import { UnrankedPool } from './components/UnrankedPool';
-import type { PackSummary, TierDetailResponse } from './types/tier';
-
-const STORAGE_PACK_KEY = 'tier-studio:selectedPackId';
-const STORAGE_TIER_KEY = 'tier-studio:selectedTierId';
-
-function pickInitialPack(packs: PackSummary[]): PackSummary | null {
-  if (packs.length === 0) {
-    return null;
-  }
-  const savedPackId = sessionStorage.getItem(STORAGE_PACK_KEY);
-  return packs.find((p) => p.id === savedPackId) ?? packs[0];
-}
-
-function pickTierForPack(pack: PackSummary, preferredTierId?: string): string {
-  if (preferredTierId && pack.tiers.some((t) => t.id === preferredTierId)) {
-    return preferredTierId;
-  }
-  return pack.tiers[0]?.id ?? 'default';
-}
+import { useTierStudio } from './hooks/useTierStudio';
+import type { TierListData } from './types/tier';
+import {
+  findItemContainer,
+  hasPlacementChanged,
+  moveItemBetweenContainers,
+  reorderItemInContainer,
+  resolveOverContainer,
+  tierCollisionDetection,
+} from './utils/dnd';
 
 export default function App() {
-  const [packs, setPacks] = useState<PackSummary[]>([]);
-  const [selectedPackId, setSelectedPackId] = useState<string | null>(null);
-  const [selectedTierId, setSelectedTierId] = useState<string>('default');
-  const [detail, setDetail] = useState<TierDetailResponse | null>(null);
-  const [isLoadingPacks, setIsLoadingPacks] = useState(true);
-  const [isRescanning, setIsRescanning] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [scanVersion, setScanVersion] = useState(0);
+  const {
+    packs,
+    selectedPackId,
+    selectedTierId,
+    detail,
+    isLoadingPacks,
+    isLoadingTier,
+    isRescanning,
+    error,
+    scanVersion,
+    saveStatus,
+    saveError,
+    selectPack,
+    selectTier,
+    rescan,
+    retrySave,
+    setTierListTransient,
+    commitTierList,
+  } = useTierStudio();
 
-  const isLoadingTier = Boolean(
-    selectedPackId &&
-      !error &&
-      (!detail ||
-        detail.packId !== selectedPackId ||
-        detail.tierId !== selectedTierId),
+  const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  const dragSnapshotRef = useRef<TierListData | null>(null);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: 5 },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
   );
 
-  const applyPacksList = useCallback(
-    (nextPacks: PackSummary[], preserveSelection: boolean) => {
-      setPacks(nextPacks);
-
-      if (nextPacks.length === 0) {
-        setSelectedPackId(null);
-        setDetail(null);
-        return;
-      }
-
-      setSelectedPackId((prevPackId) => {
-        const targetPack = preserveSelection
-          ? (nextPacks.find((p) => p.id === prevPackId) ?? nextPacks[0])
-          : pickInitialPack(nextPacks);
-        if (!targetPack) {
-          return null;
-        }
-        const savedTierId =
-          sessionStorage.getItem(STORAGE_TIER_KEY) ?? undefined;
-        setSelectedTierId((prevTierId) =>
-          pickTierForPack(
-            targetPack,
-            preserveSelection ? prevTierId : savedTierId,
-          ),
-        );
-        return targetPack.id;
-      });
-    },
-    [],
-  );
-
-  useEffect(() => {
-    const controller = new AbortController();
-
-    fetchPacks(controller.signal)
-      .then((nextPacks) => {
-        if (!controller.signal.aborted) {
-          applyPacksList(nextPacks, false);
-        }
-      })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) {
-          return;
-        }
-        const message =
-          err instanceof Error ? err.message : 'パック一覧の取得に失敗しました';
-        setError(message);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setIsLoadingPacks(false);
-        }
-      });
-
-    return () => controller.abort();
-  }, [applyPacksList]);
-
-  useEffect(() => {
-    if (!selectedPackId) {
+  const handleDragStart = (event: DragStartEvent) => {
+    if (!detail) {
       return;
     }
-    sessionStorage.setItem(STORAGE_PACK_KEY, selectedPackId);
-    sessionStorage.setItem(STORAGE_TIER_KEY, selectedTierId);
+    dragSnapshotRef.current = detail.tierList;
+    setActiveDragId(String(event.active.id));
+  };
 
-    const controller = new AbortController();
+  const handleDragOver = (event: DragOverEvent) => {
+    const { active, over } = event;
+    if (!over) {
+      return;
+    }
+    const activeId = String(active.id);
+    const overId = String(over.id);
 
-    fetchTierList(selectedPackId, selectedTierId, controller.signal)
-      .then((data) => {
-        if (!controller.signal.aborted) {
-          setDetail(data);
-          setError(null);
-        }
-      })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) {
-          return;
-        }
-        const message =
-          err instanceof Error ? err.message : 'Tier 表の読み込みに失敗しました';
-        setError(message);
-      });
+    setTierListTransient((prev) => {
+      const fromContainer = findItemContainer(prev, activeId);
+      const toContainer = resolveOverContainer(prev, overId);
+      if (!fromContainer || !toContainer || fromContainer === toContainer) {
+        return prev;
+      }
+      return moveItemBetweenContainers(
+        prev,
+        activeId,
+        fromContainer,
+        toContainer,
+        overId,
+      );
+    });
+  };
 
-    return () => controller.abort();
-  }, [selectedPackId, selectedTierId, scanVersion]);
-
-  const handleSelectPack = (packId: string) => {
-    const pack = packs.find((p) => p.id === packId);
-    setError(null);
-    setSelectedPackId(packId);
-    if (pack) {
-      setSelectedTierId(pickTierForPack(pack));
-    } else {
-      setSelectedTierId('default');
+  const handleDragCancel = () => {
+    const snapshot = dragSnapshotRef.current;
+    dragSnapshotRef.current = null;
+    setActiveDragId(null);
+    if (snapshot) {
+      setTierListTransient(() => snapshot);
     }
   };
 
-  const handleSelectTier = (tierId: string) => {
-    setError(null);
-    setSelectedTierId(tierId);
-  };
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    const snapshot = dragSnapshotRef.current;
+    dragSnapshotRef.current = null;
+    setActiveDragId(null);
 
-  const handleRescan = async () => {
-    setIsRescanning(true);
-    setError(null);
-    try {
-      const nextPacks = await fetchPacks();
-      applyPacksList(nextPacks, true);
-      setScanVersion((v) => v + 1);
-    } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : '再スキャンに失敗しました';
-      setError(message);
-    } finally {
-      setIsRescanning(false);
+    if (!detail) {
+      return;
+    }
+
+    let finalTierList = detail.tierList;
+
+    if (over) {
+      const activeId = String(active.id);
+      const overId = String(over.id);
+      const activeContainer = findItemContainer(finalTierList, activeId);
+      const overContainer = resolveOverContainer(finalTierList, overId);
+
+      if (activeContainer && overContainer) {
+        if (activeContainer !== overContainer) {
+          finalTierList = moveItemBetweenContainers(
+            finalTierList,
+            activeId,
+            activeContainer,
+            overContainer,
+            overId,
+          );
+        } else if (activeId !== overId) {
+          finalTierList = reorderItemInContainer(
+            finalTierList,
+            activeContainer,
+            activeId,
+            overId,
+          );
+        }
+      }
+    }
+
+    if (snapshot && hasPlacementChanged(snapshot, finalTierList)) {
+      commitTierList(finalTierList);
+    } else if (snapshot) {
+      setTierListTransient(() => snapshot);
     }
   };
+
+  const activeItem =
+    activeDragId && detail ? (detail.items[activeDragId] ?? null) : null;
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
@@ -166,9 +156,12 @@ export default function App() {
         selectedPackId={selectedPackId}
         selectedTierId={selectedTierId}
         isRescanning={isRescanning}
-        onSelectPack={handleSelectPack}
-        onSelectTier={handleSelectTier}
-        onRescan={handleRescan}
+        saveStatus={saveStatus}
+        saveError={saveError}
+        onSelectPack={(packId) => void selectPack(packId)}
+        onSelectTier={(tierId) => void selectTier(tierId)}
+        onRescan={() => void rescan()}
+        onRetrySave={retrySave}
       />
 
       <main className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6">
@@ -183,7 +176,7 @@ export default function App() {
             </div>
             <button
               type="button"
-              onClick={handleRescan}
+              onClick={() => void rescan()}
               className="shrink-0 rounded-md border border-red-700/70 px-3 py-1 text-xs font-medium text-red-100 hover:bg-red-900/40"
             >
               再試行
@@ -211,7 +204,7 @@ export default function App() {
             </p>
             <button
               type="button"
-              onClick={handleRescan}
+              onClick={() => void rescan()}
               disabled={isRescanning}
               className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-60"
             >
@@ -226,7 +219,14 @@ export default function App() {
             Tier 表を読み込み中...
           </div>
         ) : detail ? (
-          <>
+          <DndContext
+            sensors={sensors}
+            collisionDetection={tierCollisionDetection}
+            onDragStart={handleDragStart}
+            onDragOver={handleDragOver}
+            onDragEnd={handleDragEnd}
+            onDragCancel={handleDragCancel}
+          >
             {detail.description && (
               <p className="text-sm text-zinc-400">{detail.description}</p>
             )}
@@ -242,7 +242,17 @@ export default function App() {
               showLabels={detail.tierList.settings.showLabels}
               cacheBust={scanVersion}
             />
-          </>
+            <DragOverlay dropAnimation={null}>
+              {activeItem ? (
+                <IconCardOverlay
+                  item={activeItem}
+                  iconSize={detail.tierList.settings.iconSize}
+                  showLabels={detail.tierList.settings.showLabels}
+                  cacheBust={scanVersion}
+                />
+              ) : null}
+            </DragOverlay>
+          </DndContext>
         ) : null}
       </main>
     </div>
