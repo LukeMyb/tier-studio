@@ -19,6 +19,7 @@ import { UnrankedPool } from './components/UnrankedPool';
 import { useTierStudio } from './hooks/useTierStudio';
 import type { TierListData } from './types/tier';
 import {
+  UNRANKED_CONTAINER_ID,
   findItemContainer,
   hasPlacementChanged,
   moveItemBetweenContainers,
@@ -46,10 +47,21 @@ export default function App() {
     retrySave,
     setTierListTransient,
     commitTierList,
+    updateTitle,
+    updateSettings,
+    updateTierRow,
+    moveTierRow,
+    addTierRow,
+    deleteTierRow,
+    resetAllToUnranked,
   } = useTierStudio();
 
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const dragSnapshotRef = useRef<TierListData | null>(null);
+
+  const isUnrankedFiltered = Boolean(searchQuery.trim() || selectedTag);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -59,6 +71,12 @@ export default function App() {
       coordinateGetter: sortableKeyboardCoordinates,
     }),
   );
+
+  const handleSelectPack = (packId: string) => {
+    setSearchQuery('');
+    setSelectedTag(null);
+    void selectPack(packId);
+  };
 
   const handleDragStart = (event: DragStartEvent) => {
     if (!detail) {
@@ -129,12 +147,16 @@ export default function App() {
             overId,
           );
         } else if (activeId !== overId) {
-          finalTierList = reorderItemInContainer(
-            finalTierList,
-            activeContainer,
-            activeId,
-            overId,
-          );
+          const skipFilteredUnrankedReorder =
+            activeContainer === UNRANKED_CONTAINER_ID && isUnrankedFiltered;
+          if (!skipFilteredUnrankedReorder) {
+            finalTierList = reorderItemInContainer(
+              finalTierList,
+              activeContainer,
+              activeId,
+              overId,
+            );
+          }
         }
       }
     }
@@ -149,6 +171,10 @@ export default function App() {
   const activeItem =
     activeDragId && detail ? (detail.items[activeDragId] ?? null) : null;
 
+  const placedCount = detail
+    ? detail.tierList.tiers.reduce((sum, row) => sum + row.items.length, 0)
+    : 0;
+
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
       <Header
@@ -158,7 +184,7 @@ export default function App() {
         isRescanning={isRescanning}
         saveStatus={saveStatus}
         saveError={saveError}
-        onSelectPack={(packId) => void selectPack(packId)}
+        onSelectPack={handleSelectPack}
         onSelectTier={(tierId) => void selectTier(tierId)}
         onRescan={() => void rescan()}
         onRetrySave={retrySave}
@@ -234,13 +260,28 @@ export default function App() {
               tierList={detail.tierList}
               itemsMap={detail.items}
               cacheBust={scanVersion}
+              onUpdateTitle={updateTitle}
+              onUpdateRow={updateTierRow}
+              onMoveRow={moveTierRow}
+              onAddRow={addTierRow}
+              onDeleteRow={deleteTierRow}
             />
             <UnrankedPool
               unrankedOrder={detail.tierList.unrankedOrder}
               itemsMap={detail.items}
               iconSize={detail.tierList.settings.iconSize}
               showLabels={detail.tierList.settings.showLabels}
+              placedCount={placedCount}
+              searchQuery={searchQuery}
+              selectedTag={selectedTag}
               cacheBust={scanVersion}
+              onSearchQueryChange={setSearchQuery}
+              onSelectTag={setSelectedTag}
+              onChangeIconSize={(iconSize) => updateSettings({ iconSize })}
+              onToggleShowLabels={() =>
+                updateSettings({ showLabels: !detail.tierList.settings.showLabels })
+              }
+              onResetAll={resetAllToUnranked}
             />
             <DragOverlay dropAnimation={null}>
               {activeItem ? (

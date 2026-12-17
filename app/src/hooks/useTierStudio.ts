@@ -9,6 +9,7 @@ import type {
   PackSummary,
   TierDetailResponse,
   TierListData,
+  TierSettings,
 } from '../types/tier';
 
 export type SaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
@@ -16,6 +17,17 @@ export type SaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
 const STORAGE_PACK_KEY = 'tier-studio:selectedPackId';
 const STORAGE_TIER_KEY = 'tier-studio:selectedTierId';
 const AUTOSAVE_DEBOUNCE_MS = 400;
+
+const NEW_ROW_COLORS = [
+  '#7fff7f',
+  '#7fffff',
+  '#7fbfff',
+  '#bf7fff',
+  '#ff7fff',
+  '#ff7f7f',
+  '#ffbf7f',
+  '#ffdf7f',
+];
 
 interface PendingSave {
   packId: string;
@@ -111,6 +123,23 @@ export function useTierStudio() {
             },
           };
         });
+        setPacks((prevPacks) =>
+          prevPacks.map((pack) => {
+            if (pack.id !== saved.packId) return pack;
+            return {
+              ...pack,
+              tiers: pack.tiers.map((t) =>
+                t.id === saved.tierId
+                  ? {
+                      ...t,
+                      title: saved.tierList.title,
+                      updatedAt: saved.tierList.updatedAt,
+                    }
+                  : t,
+              ),
+            };
+          }),
+        );
       }
     } catch (err: unknown) {
       if (saveSeqRef.current === seq) {
@@ -338,6 +367,143 @@ export function useTierStudio() {
     void flushSave();
   }, [flushSave]);
 
+  const mutateTierList = useCallback(
+    (updater: (prev: TierListData) => TierListData) => {
+      const current = detailRef.current;
+      if (!current) {
+        return;
+      }
+      const next = updater(current.tierList);
+      if (next !== current.tierList) {
+        commitTierList(next);
+      }
+    },
+    [commitTierList],
+  );
+
+  const updateTitle = useCallback(
+    (title: string) => {
+      const trimmed = title.trim();
+      if (!trimmed) {
+        return;
+      }
+      mutateTierList((prev) =>
+        prev.title === trimmed ? prev : { ...prev, title: trimmed },
+      );
+    },
+    [mutateTierList],
+  );
+
+  const updateSettings = useCallback(
+    (patch: Partial<TierSettings>) => {
+      mutateTierList((prev) => ({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          ...patch,
+        },
+      }));
+    },
+    [mutateTierList],
+  );
+
+  const updateTierRow = useCallback(
+    (tierId: string, patch: { label?: string; color?: string }) => {
+      mutateTierList((prev) => ({
+        ...prev,
+        tiers: prev.tiers.map((tier) =>
+          tier.id === tierId ? { ...tier, ...patch } : tier,
+        ),
+      }));
+    },
+    [mutateTierList],
+  );
+
+  const moveTierRow = useCallback(
+    (tierId: string, direction: 'up' | 'down') => {
+      mutateTierList((prev) => {
+        const index = prev.tiers.findIndex((t) => t.id === tierId);
+        if (index === -1) {
+          return prev;
+        }
+        const targetIndex = direction === 'up' ? index - 1 : index + 1;
+        if (targetIndex < 0 || targetIndex >= prev.tiers.length) {
+          return prev;
+        }
+        const nextTiers = [...prev.tiers];
+        const [moved] = nextTiers.splice(index, 1);
+        nextTiers.splice(targetIndex, 0, moved);
+        return { ...prev, tiers: nextTiers };
+      });
+    },
+    [mutateTierList],
+  );
+
+  const addTierRow = useCallback(() => {
+    mutateTierList((prev) => {
+      const existingIds = new Set(prev.tiers.map((t) => t.id));
+      let suffix = prev.tiers.length + 1;
+      let newId = `tier-${Date.now()}-${suffix}`;
+      while (existingIds.has(newId)) {
+        suffix += 1;
+        newId = `tier-${Date.now()}-${suffix}`;
+      }
+      const nextColor = NEW_ROW_COLORS[prev.tiers.length % NEW_ROW_COLORS.length];
+      const defaultLabels = ['S', 'A', 'B', 'C', 'D', 'E', 'F'];
+      const existingLabels = new Set(prev.tiers.map((t) => t.label));
+      const suggestedLabel =
+        defaultLabels.find((label) => !existingLabels.has(label)) ??
+        `Tier ${prev.tiers.length + 1}`;
+
+      return {
+        ...prev,
+        tiers: [
+          ...prev.tiers,
+          {
+            id: newId,
+            label: suggestedLabel,
+            color: nextColor,
+            items: [],
+          },
+        ],
+      };
+    });
+  }, [mutateTierList]);
+
+  const deleteTierRow = useCallback(
+    (tierId: string) => {
+      mutateTierList((prev) => {
+        if (prev.tiers.length <= 1) {
+          return prev;
+        }
+        const target = prev.tiers.find((t) => t.id === tierId);
+        if (!target) {
+          return prev;
+        }
+        return {
+          ...prev,
+          tiers: prev.tiers.filter((t) => t.id !== tierId),
+          unrankedOrder: [...prev.unrankedOrder, ...target.items],
+        };
+      });
+    },
+    [mutateTierList],
+  );
+
+  const resetAllToUnranked = useCallback(() => {
+    mutateTierList((prev) => {
+      const placedItems = prev.tiers.flatMap((t) => t.items);
+      if (placedItems.length === 0) {
+        return prev;
+      }
+      return {
+        ...prev,
+        tiers: prev.tiers.map((t) => ({ ...t, items: [] })),
+        unrankedOrder: [...prev.unrankedOrder, ...placedItems],
+      };
+    });
+  }, [mutateTierList]);
+
   return {
     packs,
     selectedPackId,
@@ -356,5 +522,12 @@ export function useTierStudio() {
     retrySave,
     setTierListTransient,
     commitTierList,
+    updateTitle,
+    updateSettings,
+    updateTierRow,
+    moveTierRow,
+    addTierRow,
+    deleteTierRow,
+    resetAllToUnranked,
   };
 }
