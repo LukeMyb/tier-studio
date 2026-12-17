@@ -64,6 +64,18 @@ export function UnrankedPool({
     [unrankedOrder, itemsMap],
   );
 
+  const isDefaultUnrankedOrder = useMemo(() => {
+    const initialOrder = Object.keys(itemsMap).sort((a, b) =>
+      a.localeCompare(b, 'ja', { numeric: true, sensitivity: 'base' }),
+    );
+    return (
+      validUnranked.length === initialOrder.length &&
+      validUnranked.every((id, idx) => id === initialOrder[idx])
+    );
+  }, [itemsMap, validUnranked]);
+
+  const canReset = placedCount > 0 || !isDefaultUnrankedOrder;
+
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const isFiltered = Boolean(normalizedQuery || selectedTag);
 
@@ -93,12 +105,14 @@ export function UnrankedPool({
   }, [isFiltered, validUnranked, itemsMap, selectedTag, normalizedQuery]);
 
   const handleResetClick = () => {
-    if (placedCount === 0) {
+    if (!canReset) {
       return;
     }
-    const ok = window.confirm(
-      `配置済みの ${placedCount} 件のアイコンをすべて未配置プールに戻しますか？`,
-    );
+    const message =
+      placedCount > 0
+        ? `配置済みの ${placedCount} 件をすべて未配置に戻し、並び順も初期状態にリセットしますか？`
+        : '未配置プールの並び順を初期状態に戻しますか？';
+    const ok = window.confirm(message);
     if (ok) {
       onResetAll();
     }
@@ -190,7 +204,7 @@ export function UnrankedPool({
           <button
             type="button"
             onClick={handleResetClick}
-            disabled={placedCount === 0}
+            disabled={!canReset}
             className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-xs font-medium text-zinc-300 transition hover:border-red-500/60 hover:bg-red-950/40 hover:text-red-200 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <RotateCcw className="h-3.5 w-3.5" />

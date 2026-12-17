@@ -50,6 +50,10 @@ function pickTierForPack(pack: PackSummary, preferredTierId?: string): string {
   return pack.tiers[0]?.id ?? 'default';
 }
 
+function compareNatural(a: string, b: string): number {
+  return a.localeCompare(b, 'ja', { numeric: true, sensitivity: 'base' });
+}
+
 export function useTierStudio() {
   const [packs, setPacks] = useState<PackSummary[]>([]);
   const [selectedPackId, setSelectedPackId] = useState<string | null>(null);
@@ -491,15 +495,24 @@ export function useTierStudio() {
   );
 
   const resetAllToUnranked = useCallback(() => {
+    const current = detailRef.current;
+    if (!current) {
+      return;
+    }
+    const initialOrder = Object.keys(current.items).sort(compareNatural);
     mutateTierList((prev) => {
-      const placedItems = prev.tiers.flatMap((t) => t.items);
-      if (placedItems.length === 0) {
+      const placedCount = prev.tiers.reduce((sum, t) => sum + t.items.length, 0);
+      const isAlreadyDefault =
+        placedCount === 0 &&
+        prev.unrankedOrder.length === initialOrder.length &&
+        prev.unrankedOrder.every((id, idx) => id === initialOrder[idx]);
+      if (isAlreadyDefault) {
         return prev;
       }
       return {
         ...prev,
         tiers: prev.tiers.map((t) => ({ ...t, items: [] })),
-        unrankedOrder: [...prev.unrankedOrder, ...placedItems],
+        unrankedOrder: initialOrder,
       };
     });
   }, [mutateTierList]);
