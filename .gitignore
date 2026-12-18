@@ -2,9 +2,10 @@
 node_modules/
 app/dist/
 
-# Workspace data (keep workspace/README.md tracked)
+# Workspace data (keep workspace docs tracked)
 workspace/*
 !workspace/README.md
+!workspace/PROMPT_TEMPLATE.md
 
 # Packs data (keep packs/README.md tracked)
 packs/*
