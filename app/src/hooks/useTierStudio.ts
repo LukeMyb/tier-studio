@@ -17,7 +17,7 @@ import type {
 export type SaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
 
 const STORAGE_PACK_KEY = 'tier-studio:selectedPackId';
-const STORAGE_TIER_KEY = 'tier-studio:selectedTierId';
+const STORAGE_TIERS_BY_PACK_KEY = 'tier-studio:selectedTierByPack';
 const AUTOSAVE_DEBOUNCE_MS = 400;
 
 const NEW_ROW_COLORS = [
@@ -37,11 +37,59 @@ interface PendingSave {
   tierList: TierListData;
 }
 
+function loadSavedPackId(): string | null {
+  try {
+    return window.localStorage.getItem(STORAGE_PACK_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function loadSavedTiersByPack(): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_TIERS_BY_PACK_KEY);
+    if (!raw) {
+      return {};
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return {};
+    }
+    const result: Record<string, string> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === 'string' && value.length > 0) {
+        result[key] = value;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function loadSavedTierIdForPack(packId: string): string | undefined {
+  return loadSavedTiersByPack()[packId];
+}
+
+function saveSelection(packId: string, tierId: string): void {
+  try {
+    window.localStorage.setItem(STORAGE_PACK_KEY, packId);
+    const current = loadSavedTiersByPack();
+    current[packId] = tierId;
+    window.localStorage.setItem(
+      STORAGE_TIERS_BY_PACK_KEY,
+      JSON.stringify(current),
+    );
+  } catch {
+    // Ignore storage quota or access errors
+  }
+}
+
 function pickInitialPack(packs: PackSummary[]): PackSummary | null {
   if (packs.length === 0) {
     return null;
   }
-  const savedPackId = sessionStorage.getItem(STORAGE_PACK_KEY);
+  const savedPackId = loadSavedPackId();
   return packs.find((p) => p.id === savedPackId) ?? packs[0];
 }
 
@@ -72,10 +120,17 @@ export function useTierStudio() {
   const debounceTimerRef = useRef<number | null>(null);
   const saveSeqRef = useRef(0);
   const detailRef = useRef<TierDetailResponse | null>(null);
+  const selectedPackIdRef = useRef<string | null>(null);
+  const selectedTierIdRef = useRef<string>('default');
 
   useEffect(() => {
     detailRef.current = detail;
   }, [detail]);
+
+  useEffect(() => {
+    selectedPackIdRef.current = selectedPackId;
+    selectedTierIdRef.current = selectedTierId;
+  }, [selectedPackId, selectedTierId]);
 
   const isLoadingTier = Boolean(
     selectedPackId &&
@@ -171,23 +226,23 @@ export function useTierStudio() {
         return;
       }
 
-      setSelectedPackId((prevPackId) => {
-        const targetPack = preserveSelection
-          ? (nextPacks.find((p) => p.id === prevPackId) ?? nextPacks[0])
-          : pickInitialPack(nextPacks);
-        if (!targetPack) {
-          return null;
-        }
-        const savedTierId =
-          sessionStorage.getItem(STORAGE_TIER_KEY) ?? undefined;
-        setSelectedTierId((prevTierId) =>
-          pickTierForPack(
-            targetPack,
-            preserveSelection ? prevTierId : savedTierId,
-          ),
-        );
-        return targetPack.id;
-      });
+      const prevPackId = selectedPackIdRef.current;
+      const targetPack = preserveSelection
+        ? (nextPacks.find((p) => p.id === prevPackId) ?? nextPacks[0])
+        : pickInitialPack(nextPacks);
+
+      if (!targetPack) {
+        setSelectedPackId(null);
+        return;
+      }
+
+      const preferredTierId =
+        preserveSelection && targetPack.id === prevPackId
+          ? selectedTierIdRef.current
+          : loadSavedTierIdForPack(targetPack.id);
+
+      setSelectedPackId(targetPack.id);
+      setSelectedTierId(pickTierForPack(targetPack, preferredTierId));
     },
     [],
   );
@@ -224,8 +279,7 @@ export function useTierStudio() {
     if (!selectedPackId) {
       return;
     }
-    sessionStorage.setItem(STORAGE_PACK_KEY, selectedPackId);
-    sessionStorage.setItem(STORAGE_TIER_KEY, selectedTierId);
+    saveSelection(selectedPackId, selectedTierId);
 
     const controller = new AbortController();
 
@@ -333,7 +387,8 @@ export function useTierStudio() {
       setSaveError(null);
       setSelectedPackId(packId);
       if (pack) {
-        setSelectedTierId(pickTierForPack(pack));
+        const savedTierId = loadSavedTierIdForPack(packId);
+        setSelectedTierId(pickTierForPack(pack, savedTierId));
       } else {
         setSelectedTierId('default');
       }
