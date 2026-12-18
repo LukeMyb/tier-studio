@@ -10,7 +10,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "start": "tsx server/index.ts --serve-dist",
-    "start:open": "tsx server/index.ts --serve-dist --open",
+    "start:open": "tsx server/index.ts --serve-dist --open --exit-on-close",
     "preview": "vite preview"
   },
   "dependencies": {

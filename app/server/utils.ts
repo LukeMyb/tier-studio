@@ -306,3 +306,9 @@ export async function atomicWriteFile(
     }
   }
 }
+
+export async function waitForPendingFileWrites(): Promise<void> {
+  while (fileWriteQueues.size > 0) {
+    await Promise.allSettled(Array.from(fileWriteQueues.values()));
+  }
+}

@@ -18,6 +18,7 @@ import { TierBoard } from './components/TierBoard';
 import { TierModal, type TierModalMode } from './components/TierModal';
 import { UnrankedPool } from './components/UnrankedPool';
 import { useExportPng } from './hooks/useExportPng';
+import { useServerSession } from './hooks/useServerSession';
 import { useTierStudio } from './hooks/useTierStudio';
 import type { TierListData } from './types/tier';
 import {
@@ -31,6 +32,8 @@ import {
 } from './utils/dnd';
 
 export default function App() {
+  useServerSession();
+
   const {
     packs,
     selectedPackId,

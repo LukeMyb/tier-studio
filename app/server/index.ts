@@ -23,10 +23,13 @@ import {
   resolveWithin,
   sendError,
   sendJson,
+  waitForPendingFileWrites,
 } from './utils.ts';
 
 const HOST = '127.0.0.1';
 const DEFAULT_PORT = 4173;
+const DEFAULT_EXIT_GRACE_MS = 2500;
+const SESSION_HEARTBEAT_MS = 25000;
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_PNG_RAW_BYTES = 20 * 1024 * 1024;
 const MAX_PNG_JSON_BYTES = 28 * 1024 * 1024;
@@ -35,6 +38,13 @@ interface ServerOptions {
   port: number;
   serveDist: boolean;
   openBrowser: boolean;
+  exitOnClose: boolean;
+  exitGraceMs: number;
+}
+
+interface SessionTracker {
+  handleSessionRequest(req: http.IncomingMessage, res: http.ServerResponse): void;
+  closeAll(): void;
 }
 
 function parseArgs(argv: string[]): ServerOptions {
@@ -53,10 +63,118 @@ function parseArgs(argv: string[]): ServerOptions {
     port = parsed;
   }
 
+  const graceFlagIndex = argv.indexOf('--exit-grace-ms');
+  const rawGrace =
+    graceFlagIndex >= 0 && argv[graceFlagIndex + 1]
+      ? argv[graceFlagIndex + 1]
+      : undefined;
+
+  let exitGraceMs = DEFAULT_EXIT_GRACE_MS;
+  if (rawGrace !== undefined) {
+    const parsed = Number.parseInt(rawGrace, 10);
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 60000) {
+      throw new Error(`Invalid exit grace ms: ${rawGrace}`);
+    }
+    exitGraceMs = parsed;
+  }
+
   return {
     port,
     serveDist: argv.includes('--serve-dist'),
     openBrowser: argv.includes('--open'),
+    exitOnClose: argv.includes('--exit-on-close'),
+    exitGraceMs,
+  };
+}
+
+function createSessionTracker(
+  exitOnClose: boolean,
+  exitGraceMs: number,
+  onAllSessionsClosed: () => void,
+): SessionTracker {
+  const activeSessions = new Set<http.ServerResponse>();
+  let hasConnectedClient = false;
+  let shutdownTimer: NodeJS.Timeout | null = null;
+  let isClosing = false;
+
+  const clearShutdownTimer = () => {
+    if (shutdownTimer !== null) {
+      clearTimeout(shutdownTimer);
+      shutdownTimer = null;
+    }
+  };
+
+  return {
+    handleSessionRequest(req, res) {
+      const method = (req.method ?? 'GET').toUpperCase();
+      if (method !== 'GET') {
+        throw new HttpError(405, 'Method Not Allowed');
+      }
+
+      if (!exitOnClose) {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          'X-Accel-Buffering': 'no',
+        });
+        res.end('data: {"autoExit":false}\n\n');
+        return;
+      }
+
+      if (isClosing) {
+        throw new HttpError(503, 'Server is shutting down');
+      }
+
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      res.flushHeaders?.();
+      res.write('data: {"autoExit":true}\n\n');
+
+      activeSessions.add(res);
+      hasConnectedClient = true;
+      clearShutdownTimer();
+
+      const heartbeat = setInterval(() => {
+        if (!res.writableEnded && !res.destroyed) {
+          res.write(': ping\n\n');
+        }
+      }, SESSION_HEARTBEAT_MS);
+      heartbeat.unref();
+
+      const onDisconnect = () => {
+        clearInterval(heartbeat);
+        if (!activeSessions.delete(res)) {
+          return;
+        }
+        if (!isClosing && hasConnectedClient && activeSessions.size === 0) {
+          clearShutdownTimer();
+          shutdownTimer = setTimeout(() => {
+            shutdownTimer = null;
+            if (!isClosing && activeSessions.size === 0) {
+              onAllSessionsClosed();
+            }
+          }, exitGraceMs);
+        }
+      };
+
+      res.on('close', onDisconnect);
+      res.on('error', onDisconnect);
+    },
+
+    closeAll() {
+      isClosing = true;
+      clearShutdownTimer();
+      for (const sessionRes of activeSessions) {
+        if (!sessionRes.writableEnded && !sessionRes.destroyed) {
+          sessionRes.end();
+        }
+      }
+      activeSessions.clear();
+    },
   };
 }
 
@@ -328,9 +446,38 @@ async function handleStaticDistRequest(
   }
 }
 
-export function createServer(serveDist: boolean): http.Server {
+export function createServer(
+  serveDist: boolean,
+  hooks?: {
+    sessionTracker?: SessionTracker;
+    onRequestStart?: () => void;
+    onRequestEnd?: () => void;
+  },
+): http.Server {
   return http.createServer((req, res) => {
     const rawPath = extractRawPath(req.url);
+
+    if (rawPath === '/api/session' && hooks?.sessionTracker) {
+      try {
+        hooks.sessionTracker.handleSessionRequest(req, res);
+      } catch (err: unknown) {
+        if (!res.headersSent) {
+          sendError(res, err);
+        } else {
+          res.end();
+        }
+      }
+      return;
+    }
+
+    hooks?.onRequestStart?.();
+    let ended = false;
+    const finishRequest = () => {
+      if (ended) return;
+      ended = true;
+      hooks?.onRequestEnd?.();
+    };
+
     const run = async () => {
       if (rawPath === '/api' || rawPath.startsWith('/api/')) {
         await handleApiRequest(req, res, rawPath);
@@ -343,20 +490,98 @@ export function createServer(serveDist: boolean): http.Server {
       throw new HttpError(404, 'Not Found');
     };
 
-    run().catch((err: unknown) => {
-      if (!res.headersSent) {
-        sendError(res, err);
-      } else {
-        res.end();
-      }
-    });
+    run()
+      .catch((err: unknown) => {
+        if (!res.headersSent) {
+          sendError(res, err);
+        } else {
+          res.end();
+        }
+      })
+      .finally(finishRequest);
   });
 }
 
 function main(): void {
   const options = parseArgs(process.argv.slice(2));
-  const server = createServer(options.serveDist);
   const url = `http://${HOST}:${options.port}`;
+
+  let inFlightRequests = 0;
+  let inFlightWaiters: Array<() => void> = [];
+  let shuttingDown = false;
+
+  const waitForInFlightRequests = (timeoutMs: number): Promise<void> => {
+    if (inFlightRequests === 0) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        inFlightWaiters = inFlightWaiters.filter((fn) => fn !== done);
+        resolve();
+      }, timeoutMs);
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      inFlightWaiters.push(done);
+    });
+  };
+
+  let server: http.Server;
+
+  const shutdown = (reason?: string) => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    if (reason) {
+      console.log(reason);
+    }
+
+    sessionTracker.closeAll();
+
+    void (async () => {
+      await waitForInFlightRequests(5000);
+      await waitForPendingFileWrites();
+
+      const forceExitTimer = setTimeout(() => {
+        process.exit(0);
+      }, 2000);
+      forceExitTimer.unref();
+
+      server.close(() => {
+        clearTimeout(forceExitTimer);
+        process.exit(0);
+      });
+      server.closeIdleConnections?.();
+      server.closeAllConnections?.();
+    })();
+  };
+
+  const sessionTracker = createSessionTracker(
+    options.exitOnClose,
+    options.exitGraceMs,
+    () => {
+      shutdown('[tier-studio] All browser tabs closed. Stopping server...');
+    },
+  );
+
+  server = createServer(options.serveDist, {
+    sessionTracker,
+    onRequestStart: () => {
+      inFlightRequests += 1;
+    },
+    onRequestEnd: () => {
+      inFlightRequests = Math.max(0, inFlightRequests - 1);
+      if (inFlightRequests === 0 && inFlightWaiters.length > 0) {
+        const waiters = inFlightWaiters;
+        inFlightWaiters = [];
+        for (const resolve of waiters) {
+          resolve();
+        }
+      }
+    },
+  });
 
   server.on('error', (err: NodeJS.ErrnoException) => {
     if (err.code === 'EADDRINUSE') {
@@ -373,19 +598,18 @@ function main(): void {
     const modeLabel = options.serveDist ? 'app + API' : 'API';
     console.log(`[tier-studio] ${modeLabel} server listening on ${url}`);
     console.log(`[tier-studio] Watching packs directory: ${PACKS_DIR}`);
+    if (options.exitOnClose) {
+      console.log(
+        '[tier-studio] Auto-exit enabled: server will stop after all browser tabs close.',
+      );
+    }
     if (options.openBrowser) {
       openBrowserUrl(url);
     }
   });
 
-  const shutdown = () => {
-    server.close(() => {
-      process.exit(0);
-    });
-  };
-
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', () => shutdown());
+  process.on('SIGTERM', () => shutdown());
 }
 
 main();
