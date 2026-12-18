@@ -13,7 +13,7 @@ if not exist "node_modules" (
   )
 )
 
-echo [tier-studio] Starting dev servers (API: 4173, Vite: 5173)...
+echo [tier-studio] Starting dev servers (API: 7132, Vite: 5173)...
 echo Close this window to stop both servers.
 call npm run dev
 if errorlevel 1 (

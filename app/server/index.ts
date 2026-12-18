@@ -28,7 +28,7 @@ import {
 } from './utils.ts';
 
 const HOST = '127.0.0.1';
-const DEFAULT_PORT = 4173;
+const DEFAULT_PORT = 7132;
 const DEFAULT_EXIT_GRACE_MS = 2500;
 const DEFAULT_SESSION_PING_MS = 2000;
 const DEFAULT_SESSION_STALE_MS = 8000;

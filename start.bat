@@ -23,7 +23,7 @@ if not exist "dist\index.html" (
   )
 )
 
-echo [tier-studio] Starting on http://127.0.0.1:4173 ...
+echo [tier-studio] Starting on http://127.0.0.1:7132 ...
 echo Close the browser tab (or this window) to stop the server.
 call npm run start:open
 if errorlevel 1 (
