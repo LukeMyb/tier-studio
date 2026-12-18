@@ -16,7 +16,8 @@ packs/
         └── キャラB.png
 ```
 
-タグ検索やパック表示名を付けたい場合は、任意で `packs/<pack-id>/pack.json` を配置できます（詳細は `packs/README.md` を参照）。
+タグ検索やパック表示名を付けたい場合は、任意で `packs/<pack-id>/pack.json` を配置できます（詳細は `packs/README.md` を参照）。  
+元画像（スクリーンショット等）からアイコン群を切り出す場合は、`workspace/<pack-id>/raw/` に素材を置いて作業できます（詳細は `workspace/README.md` を参照）。
 
 ### 2. アプリを起動する
 

@@ -2,12 +2,17 @@
 node_modules/
 app/dist/
 
-# Workspace raw materials
-workspace/sources/
+# Workspace data (keep workspace/README.md tracked)
+workspace/*
+!workspace/README.md
 
 # Packs data (keep packs/README.md tracked)
 packs/*
 !packs/README.md
+
+# Python cache
+__pycache__/
+*.pyc
 
 # Temporary / OS files
 *.tmp
