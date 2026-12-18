@@ -1,7 +1,7 @@
-import { Copy, Plus, X } from 'lucide-react';
+import { Copy, Pencil, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
-export type TierModalMode = 'create' | 'duplicate';
+export type TierModalMode = 'create' | 'duplicate' | 'rename';
 
 interface TierModalProps {
   mode: TierModalMode;
@@ -18,8 +18,13 @@ interface TierModalProps {
 }
 
 const INVALID_ID_CHARS = /[<>:"/\\|?*]/;
+const WINDOWS_RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 
-function validateTierIdInput(id: string, existingIds: string[]): string | null {
+function validateTierIdInput(
+  id: string,
+  existingIds: string[],
+  currentTierId?: string,
+): string | null {
   const trimmed = id.trim();
   if (!trimmed) {
     return 'Tier ID を入力してください（例: pve, pvp）';
@@ -32,12 +37,18 @@ function validateTierIdInput(id: string, existingIds: string[]): string | null {
     trimmed === '..' ||
     trimmed.includes('..') ||
     INVALID_ID_CHARS.test(trimmed) ||
+    WINDOWS_RESERVED_NAMES.test(trimmed) ||
     trimmed.endsWith('.') ||
     trimmed.endsWith(' ')
   ) {
-    return 'ファイル名に使えない文字が含まれています';
+    return 'ファイル名に使えない文字または予約名が含まれています';
   }
-  if (existingIds.some((existing) => existing.toLowerCase() === trimmed.toLowerCase())) {
+  const normalizedCurrent = currentTierId?.toLowerCase();
+  const normalizedNext = trimmed.toLowerCase();
+  if (
+    normalizedNext !== normalizedCurrent &&
+    existingIds.some((existing) => existing.toLowerCase() === normalizedNext)
+  ) {
     return `「${trimmed}」は既に存在します`;
   }
   return null;
@@ -52,20 +63,32 @@ export function TierModal({
   onClose,
   onSubmit,
 }: TierModalProps) {
-  const defaultId = mode === 'duplicate' ? `${sourceTierId}-copy` : '';
-  const defaultTitle =
-    mode === 'duplicate' ? `${sourceTitle} (コピー)` : '';
+  const isDuplicate = mode === 'duplicate';
+  const isRename = mode === 'rename';
+
+  const defaultId = isRename
+    ? sourceTierId
+    : isDuplicate
+      ? `${sourceTierId}-copy`
+      : '';
+  const defaultTitle = isRename
+    ? sourceTitle
+    : isDuplicate
+      ? `${sourceTitle} (コピー)`
+      : '';
 
   const [id, setId] = useState(defaultId);
   const [title, setTitle] = useState(defaultTitle);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const idInputRef = useRef<HTMLInputElement | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    idInputRef.current?.focus();
-    idInputRef.current?.select();
-  }, []);
+    const target = isRename ? titleInputRef.current : idInputRef.current;
+    target?.focus();
+    target?.select();
+  }, [isRename]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -79,7 +102,11 @@ export function TierModal({
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    const validationError = validateTierIdInput(id, existingTierIds);
+    const validationError = validateTierIdInput(
+      id,
+      existingTierIds,
+      isRename ? sourceTierId : undefined,
+    );
     if (validationError) {
       setErrorMessage(validationError);
       return;
@@ -88,25 +115,85 @@ export function TierModal({
     const trimmedId = id.trim();
     const trimmedTitle = title.trim() || trimmedId;
 
+    if (isRename && trimmedId === sourceTierId && trimmedTitle === sourceTitle) {
+      onClose();
+      return;
+    }
+
     setIsSubmitting(true);
     setErrorMessage(null);
     try {
       await onSubmit({
         id: trimmedId,
         title: trimmedTitle,
-        copyFrom: mode === 'duplicate' ? sourceTierId : undefined,
+        copyFrom: isDuplicate ? sourceTierId : undefined,
       });
       onClose();
     } catch (err: unknown) {
       const message =
-        err instanceof Error ? err.message : 'Tier 表の作成に失敗しました';
+        err instanceof Error
+          ? err.message
+          : isRename
+            ? 'Tier 表の名前変更に失敗しました'
+            : 'Tier 表の作成に失敗しました';
       setErrorMessage(message);
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const isDuplicate = mode === 'duplicate';
+  const trimmedId = id.trim();
+  const isIdChanged = isRename && trimmedId.length > 0 && trimmedId !== sourceTierId;
+
+  const idField = (
+    <div>
+      <label
+        htmlFor="tier-id-input"
+        className="mb-1.5 block text-xs font-medium text-zinc-300"
+      >
+        Tier ID（ファイル名）<span className="ml-1 text-red-400">*</span>
+      </label>
+      <input
+        id="tier-id-input"
+        ref={idInputRef}
+        type="text"
+        value={id}
+        maxLength={64}
+        placeholder="例: pve, pvp, raid-2026"
+        onChange={(e) => {
+          setId(e.target.value);
+          if (errorMessage) setErrorMessage(null);
+        }}
+        className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 outline-none focus:border-amber-400"
+      />
+      <p className="mt-1 truncate text-[11px] text-zinc-500">
+        {isIdChanged
+          ? `ファイル名を変更: ${sourceTierId}.json → ${trimmedId}.json`
+          : `保存先: packs/${packId}/tiers/${trimmedId || '<tier-id>'}.json`}
+      </p>
+    </div>
+  );
+
+  const titleField = (
+    <div>
+      <label
+        htmlFor="tier-title-input"
+        className="mb-1.5 block text-xs font-medium text-zinc-300"
+      >
+        表示タイトル（省略時は Tier ID）
+      </label>
+      <input
+        id="tier-title-input"
+        ref={titleInputRef}
+        type="text"
+        value={title}
+        maxLength={80}
+        placeholder="例: PvE 攻略 Tier表"
+        onChange={(e) => setTitle(e.target.value)}
+        className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 outline-none focus:border-amber-400"
+      />
+    </div>
+  );
 
   return (
     <div
@@ -123,7 +210,9 @@ export function TierModal({
       <div className="w-full max-w-md rounded-xl border border-zinc-700 bg-zinc-900 shadow-2xl">
         <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3.5">
           <div className="flex items-center gap-2">
-            {isDuplicate ? (
+            {isRename ? (
+              <Pencil className="h-4 w-4 text-amber-400" />
+            ) : isDuplicate ? (
               <Copy className="h-4 w-4 text-amber-400" />
             ) : (
               <Plus className="h-4 w-4 text-amber-400" />
@@ -132,7 +221,11 @@ export function TierModal({
               id="tier-modal-title"
               className="text-sm font-semibold text-zinc-100"
             >
-              {isDuplicate ? 'Tier 表を複製' : '新規 Tier 表を作成'}
+              {isRename
+                ? 'Tier 表の名前を編集'
+                : isDuplicate
+                  ? 'Tier 表を複製'
+                  : '新規 Tier 表を作成'}
             </h2>
           </div>
           <button
@@ -155,48 +248,17 @@ export function TierModal({
             </p>
           )}
 
-          <div>
-            <label
-              htmlFor="tier-id-input"
-              className="mb-1.5 block text-xs font-medium text-zinc-300"
-            >
-              Tier ID（ファイル名）<span className="ml-1 text-red-400">*</span>
-            </label>
-            <input
-              id="tier-id-input"
-              ref={idInputRef}
-              type="text"
-              value={id}
-              maxLength={64}
-              placeholder="例: pve, pvp, raid-2026"
-              onChange={(e) => {
-                setId(e.target.value);
-                if (errorMessage) setErrorMessage(null);
-              }}
-              className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 outline-none focus:border-amber-400"
-            />
-            <p className="mt-1 truncate text-[11px] text-zinc-500">
-              保存先: packs/{packId}/tiers/{id.trim() || '<tier-id>'}.json
-            </p>
-          </div>
-
-          <div>
-            <label
-              htmlFor="tier-title-input"
-              className="mb-1.5 block text-xs font-medium text-zinc-300"
-            >
-              表示タイトル（省略時は Tier ID）
-            </label>
-            <input
-              id="tier-title-input"
-              type="text"
-              value={title}
-              maxLength={80}
-              placeholder="例: PvE 攻略 Tier表"
-              onChange={(e) => setTitle(e.target.value)}
-              className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 outline-none focus:border-amber-400"
-            />
-          </div>
+          {isRename ? (
+            <>
+              {titleField}
+              {idField}
+            </>
+          ) : (
+            <>
+              {idField}
+              {titleField}
+            </>
+          )}
 
           {errorMessage && (
             <p className="rounded-md border border-red-900/70 bg-red-950/40 px-3 py-2 text-xs text-red-200">
@@ -219,10 +281,14 @@ export function TierModal({
               className="rounded-md bg-amber-500 px-4 py-1.5 text-sm font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-60"
             >
               {isSubmitting
-                ? '作成中...'
-                : isDuplicate
-                  ? '複製して開く'
-                  : '作成して開く'}
+                ? isRename
+                  ? '保存中...'
+                  : '作成中...'
+                : isRename
+                  ? '保存'
+                  : isDuplicate
+                    ? '複製して開く'
+                    : '作成して開く'}
             </button>
           </div>
         </form>

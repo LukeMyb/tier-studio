@@ -97,7 +97,7 @@ export function TierBoard({
               </h2>
               <Pencil
                 data-export-ignore="true"
-                className="h-3.5 w-3.5 shrink-0 text-zinc-500 opacity-0 transition group-hover:opacity-100"
+                className="h-3.5 w-3.5 shrink-0 text-zinc-500 opacity-40 transition group-hover:text-amber-400 group-hover:opacity-100"
               />
             </button>
           )}

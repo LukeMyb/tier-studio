@@ -255,7 +255,7 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function renameWithRetry(src: string, dest: string): Promise<void> {
+export async function renameWithRetry(src: string, dest: string): Promise<void> {
   const maxAttempts = 5;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {

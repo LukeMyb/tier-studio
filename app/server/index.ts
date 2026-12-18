@@ -9,6 +9,7 @@ import {
   getPackIconFilePath,
   getTierList,
   listPacks,
+  renameTierList,
   saveExportPng,
   saveTierList,
 } from './packs.ts';
@@ -506,7 +507,7 @@ async function handleApiRequest(
     return;
   }
 
-  // GET / PUT / DELETE /api/packs/:packId/tiers/:tierId
+  // GET / PUT / PATCH / DELETE /api/packs/:packId/tiers/:tierId
   if (
     segments.length === 5 &&
     segments[0] === 'api' &&
@@ -523,6 +524,13 @@ async function handleApiRequest(
       const body = await readJsonBody(req, MAX_JSON_BODY_BYTES);
       const saved = await saveTierList(segments[2], segments[4], body);
       sendJson(res, 200, saved);
+      return;
+    }
+    if (method === 'PATCH') {
+      assertLocalOrigin(req);
+      const body = await readJsonBody(req, MAX_JSON_BODY_BYTES);
+      const renamed = await renameTierList(segments[2], segments[4], body);
+      sendJson(res, 200, renamed);
       return;
     }
     if (method === 'DELETE') {

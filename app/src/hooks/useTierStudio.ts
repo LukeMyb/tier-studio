@@ -4,6 +4,7 @@ import {
   deleteTierList,
   fetchPacks,
   fetchTierList,
+  renameTierList,
   saveTierList,
   saveTierListKeepalive,
 } from '../api/client';
@@ -591,6 +592,42 @@ export function useTierStudio() {
     [flushSave, selectedPackId],
   );
 
+  const renameTier = useCallback(
+    async (tierId: string, payload: { id: string; title: string }) => {
+      if (!selectedPackId) {
+        throw new Error('パックが選択されていません');
+      }
+      await flushSave();
+      const renamed = await renameTierList(selectedPackId, tierId, payload);
+      setPacks((prevPacks) =>
+        prevPacks.map((pack) =>
+          pack.id === renamed.packId ? { ...pack, tiers: renamed.tiers } : pack,
+        ),
+      );
+      setDetail((prev) => {
+        if (
+          !prev ||
+          prev.packId !== renamed.packId ||
+          prev.tierId !== renamed.oldTierId
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          tierId: renamed.tierId,
+          tierList: renamed.tierList,
+        };
+      });
+      setError(null);
+      setSaveStatus('saved');
+      setSaveError(null);
+      if (renamed.tierId !== selectedTierIdRef.current) {
+        setSelectedTierId(renamed.tierId);
+      }
+    },
+    [flushSave, selectedPackId],
+  );
+
   const deleteTier = useCallback(
     async (tierId: string) => {
       if (!selectedPackId) {
@@ -648,6 +685,7 @@ export function useTierStudio() {
     deleteTierRow,
     resetAllToUnranked,
     createTier,
+    renameTier,
     deleteTier,
   };
 }

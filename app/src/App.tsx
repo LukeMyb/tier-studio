@@ -60,6 +60,7 @@ export default function App() {
     deleteTierRow,
     resetAllToUnranked,
     createTier,
+    renameTier,
     deleteTier,
   } = useTierStudio();
 
@@ -263,6 +264,10 @@ export default function App() {
           setActionError(null);
           void selectTier(tierId);
         }}
+        onOpenRenameTier={() => {
+          setActionError(null);
+          setTierModalMode('rename');
+        }}
         onOpenCreateTier={() => {
           setActionError(null);
           setTierModalMode('create');
@@ -415,7 +420,14 @@ export default function App() {
           sourceTitle={detail.tierList.title}
           existingTierIds={currentPack.tiers.map((t) => t.id)}
           onClose={() => setTierModalMode(null)}
-          onSubmit={createTier}
+          onSubmit={(payload) =>
+            tierModalMode === 'rename'
+              ? renameTier(selectedTierId, {
+                  id: payload.id,
+                  title: payload.title,
+                })
+              : createTier(payload)
+          }
         />
       )}
     </div>

@@ -5,8 +5,10 @@ import {
   PACKS_DIR,
   atomicWriteFile,
   isImageFilename,
+  renameWithRetry,
   resolveWithin,
   validatePathSegment,
+  waitForPendingFileWrites,
 } from './utils.ts';
 
 export interface PackMetaItem {
@@ -642,6 +644,117 @@ export async function createTierList(
     packId,
     tierId,
     tierList: nextTierList,
+  };
+}
+
+export async function renameTierList(
+  rawPackId: string,
+  rawTierId: string,
+  rawBody: unknown,
+): Promise<{
+  packId: string;
+  oldTierId: string;
+  tierId: string;
+  tierList: TierListData;
+  tiers: TierListSummary[];
+}> {
+  const { packId, packDir } = await resolveExistingPackDir(rawPackId);
+  const oldTierId = validatePathSegment(rawTierId, 'tierId');
+
+  if (typeof rawBody !== 'object' || rawBody === null || Array.isArray(rawBody)) {
+    throw new HttpError(400, 'Request body must be a JSON object');
+  }
+
+  const record = rawBody as Record<string, unknown>;
+  let newTierId = oldTierId;
+  if (record.id !== undefined) {
+    if (typeof record.id !== 'string' || !record.id.trim()) {
+      throw new HttpError(400, 'Tier id is required');
+    }
+    const trimmedId = record.id.trim();
+    if (trimmedId.toLowerCase().endsWith('.json')) {
+      throw new HttpError(400, 'Tier id must not end with .json');
+    }
+    newTierId = validatePathSegment(trimmedId, 'tierId');
+  }
+
+  if (record.title !== undefined && typeof record.title !== 'string') {
+    throw new HttpError(400, 'Tier title must be a string');
+  }
+  const requestedTitle =
+    typeof record.title === 'string' ? record.title.trim() : undefined;
+
+  await waitForPendingFileWrites();
+
+  const oldPath = resolveWithin(packDir, 'tiers', `${oldTierId}.json`);
+  const oldExists = await fileExists(oldPath);
+  if (!oldExists && oldTierId !== 'default') {
+    throw new HttpError(404, `Tier list not found: ${oldTierId}`);
+  }
+
+  const isSameId = newTierId === oldTierId;
+  const isCaseOnlyRename =
+    !isSameId && newTierId.toLowerCase() === oldTierId.toLowerCase();
+
+  const newPath = resolveWithin(packDir, 'tiers', `${newTierId}.json`);
+  if (!isSameId) {
+    const existingIds = await listExistingTierIdsOnDisk(packDir);
+    if (isCaseOnlyRename) {
+      if (process.platform !== 'win32' && existingIds.includes(newTierId)) {
+        throw new HttpError(409, `Tier list already exists: ${newTierId}`);
+      }
+    } else {
+      const hasConflict = existingIds.some(
+        (existing) => existing.toLowerCase() === newTierId.toLowerCase(),
+      );
+      if (hasConflict || (await fileExists(newPath))) {
+        throw new HttpError(409, `Tier list already exists: ${newTierId}`);
+      }
+    }
+  }
+
+  const currentDetail = await getTierList(packId, oldTierId);
+  const nextTitle =
+    requestedTitle !== undefined
+      ? requestedTitle || newTierId
+      : currentDetail.tierList.title;
+
+  const nextTierList: TierListData = {
+    ...currentDetail.tierList,
+    title: nextTitle,
+    updatedAt: new Date().toISOString(),
+  };
+
+  const serialized = `${JSON.stringify(nextTierList, null, 2)}\n`;
+
+  if (isSameId) {
+    await atomicWriteFile(oldPath, serialized);
+  } else if (isCaseOnlyRename) {
+    if (oldExists) {
+      await atomicWriteFile(oldPath, serialized);
+      await renameWithRetry(oldPath, newPath);
+    } else {
+      await atomicWriteFile(newPath, serialized);
+    }
+  } else {
+    await atomicWriteFile(newPath, serialized);
+    if (oldExists) {
+      await fs.unlink(oldPath).catch((err) => {
+        if (!isEnoent(err)) {
+          throw err;
+        }
+      });
+    }
+  }
+
+  const tiers = await listTierSummaries(packDir);
+
+  return {
+    packId,
+    oldTierId,
+    tierId: newTierId,
+    tierList: nextTierList,
+    tiers,
   };
 }
 

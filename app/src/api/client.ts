@@ -115,6 +115,33 @@ export async function createTierList(
   );
 }
 
+export async function renameTierList(
+  packId: string,
+  tierId: string,
+  payload: { id: string; title: string },
+): Promise<{
+  packId: string;
+  oldTierId: string;
+  tierId: string;
+  tierList: TierListData;
+  tiers: TierListSummary[];
+}> {
+  const url = `/api/packs/${encodeURIComponent(packId)}/tiers/${encodeURIComponent(tierId)}`;
+  return requestJson<{
+    packId: string;
+    oldTierId: string;
+    tierId: string;
+    tierList: TierListData;
+    tiers: TierListSummary[];
+  }>(url, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function deleteTierList(
   packId: string,
   tierId: string,

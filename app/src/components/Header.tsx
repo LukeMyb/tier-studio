@@ -6,6 +6,7 @@ import {
   FolderDown,
   Layers,
   Loader2,
+  Pencil,
   Plus,
   RefreshCw,
   Trash2,
@@ -24,6 +25,7 @@ interface HeaderProps {
   saveError: string | null;
   onSelectPack: (packId: string) => void;
   onSelectTier: (tierId: string) => void;
+  onOpenRenameTier: () => void;
   onOpenCreateTier: () => void;
   onOpenDuplicateTier: () => void;
   onDeleteTier: (tierId: string) => void;
@@ -97,6 +99,7 @@ export function Header({
   saveError,
   onSelectPack,
   onSelectTier,
+  onOpenRenameTier,
   onOpenCreateTier,
   onOpenDuplicateTier,
   onDeleteTier,
@@ -176,6 +179,15 @@ export function Header({
                   ))}
                 </select>
               </label>
+
+              <button
+                type="button"
+                onClick={onOpenRenameTier}
+                title="現在の Tier 表の名前・ID を編集"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-zinc-700 bg-zinc-900 text-zinc-300 transition hover:border-amber-400/70 hover:bg-zinc-800 hover:text-amber-300"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
 
               <button
                 type="button"
