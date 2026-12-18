@@ -79,6 +79,9 @@ export function TierModal({
 
   const [id, setId] = useState(defaultId);
   const [title, setTitle] = useState(defaultTitle);
+  const [syncTitleAndId, setSyncTitleAndId] = useState(
+    isRename && sourceTitle === sourceTierId,
+  );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const idInputRef = useRef<HTMLInputElement | null>(null);
@@ -142,8 +145,25 @@ export function TierModal({
     }
   };
 
+  const handleToggleSync = (checked: boolean) => {
+    setSyncTitleAndId(checked);
+    if (errorMessage) {
+      setErrorMessage(null);
+    }
+    if (checked) {
+      if (title.trim()) {
+        const synced = title.slice(0, 64);
+        setTitle(synced);
+        setId(synced);
+      } else if (id.trim()) {
+        setTitle(id);
+      }
+    }
+  };
+
   const trimmedId = id.trim();
   const isIdChanged = isRename && trimmedId.length > 0 && trimmedId !== sourceTierId;
+  const isIdLockedBySync = isRename && syncTitleAndId;
 
   const idField = (
     <div>
@@ -159,12 +179,13 @@ export function TierModal({
         type="text"
         value={id}
         maxLength={64}
+        disabled={isIdLockedBySync}
         placeholder="例: pve, pvp, raid-2026"
         onChange={(e) => {
           setId(e.target.value);
           if (errorMessage) setErrorMessage(null);
         }}
-        className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 outline-none focus:border-amber-400"
+        className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 outline-none focus:border-amber-400 disabled:cursor-not-allowed disabled:border-zinc-800 disabled:bg-zinc-950/50 disabled:text-zinc-400"
       />
       <p className="mt-1 truncate text-[11px] text-zinc-500">
         {isIdChanged
@@ -180,19 +201,44 @@ export function TierModal({
         htmlFor="tier-title-input"
         className="mb-1.5 block text-xs font-medium text-zinc-300"
       >
-        表示タイトル（省略時は Tier ID）
+        {isIdLockedBySync ? (
+          <>
+            表示タイトル<span className="ml-1 text-red-400">*</span>
+          </>
+        ) : (
+          '表示タイトル（省略時は Tier ID）'
+        )}
       </label>
       <input
         id="tier-title-input"
         ref={titleInputRef}
         type="text"
         value={title}
-        maxLength={80}
+        maxLength={isIdLockedBySync ? 64 : 80}
         placeholder="例: PvE 攻略 Tier表"
-        onChange={(e) => setTitle(e.target.value)}
+        onChange={(e) => {
+          const nextTitle = e.target.value;
+          setTitle(nextTitle);
+          if (isIdLockedBySync) {
+            setId(nextTitle.slice(0, 64));
+          }
+          if (errorMessage) setErrorMessage(null);
+        }}
         className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder-zinc-500 outline-none focus:border-amber-400"
       />
     </div>
+  );
+
+  const syncCheckbox = (
+    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-300 select-none">
+      <input
+        type="checkbox"
+        checked={syncTitleAndId}
+        onChange={(e) => handleToggleSync(e.target.checked)}
+        className="h-3.5 w-3.5 rounded border-zinc-600 bg-zinc-950 accent-amber-500"
+      />
+      <span>タイトルと Tier ID（ファイル名）を同期する</span>
+    </label>
   );
 
   return (
@@ -243,7 +289,9 @@ export function TierModal({
             <p className="rounded-lg border border-zinc-800 bg-zinc-950/70 px-3 py-2 text-xs text-zinc-400">
               複製元:{' '}
               <span className="font-medium text-zinc-200">
-                {sourceTitle} ({sourceTierId})
+                {sourceTitle === sourceTierId
+                  ? sourceTitle
+                  : `${sourceTitle} (${sourceTierId})`}
               </span>
             </p>
           )}
@@ -251,6 +299,7 @@ export function TierModal({
           {isRename ? (
             <>
               {titleField}
+              {syncCheckbox}
               {idField}
             </>
           ) : (

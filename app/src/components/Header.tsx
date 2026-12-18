@@ -35,6 +35,10 @@ interface HeaderProps {
   onSavePngToExports: () => void;
 }
 
+function formatTierOptionLabel(title: string, id: string): string {
+  return title === id ? title : `${title} (${id})`;
+}
+
 function SaveStatusBadge({
   status,
   error,
@@ -118,7 +122,7 @@ export function Header({
       return;
     }
     const displayLabel = currentTierSummary
-      ? `${currentTierSummary.title} (${currentTierSummary.id})`
+      ? formatTierOptionLabel(currentTierSummary.title, currentTierSummary.id)
       : selectedTierId;
     const ok = window.confirm(
       `Tier 表「${displayLabel}」を削除しますか？\n対応する JSON ファイルが削除されます。`,
@@ -174,7 +178,7 @@ export function Header({
                 >
                   {currentPack.tiers.map((tier) => (
                     <option key={tier.id} value={tier.id}>
-                      {tier.title} ({tier.id})
+                      {formatTierOptionLabel(tier.title, tier.id)}
                     </option>
                   ))}
                 </select>
