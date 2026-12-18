@@ -1,4 +1,5 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
@@ -29,7 +30,8 @@ import {
 const HOST = '127.0.0.1';
 const DEFAULT_PORT = 4173;
 const DEFAULT_EXIT_GRACE_MS = 2500;
-const SESSION_HEARTBEAT_MS = 25000;
+const DEFAULT_SESSION_PING_MS = 2000;
+const DEFAULT_SESSION_STALE_MS = 8000;
 const MAX_JSON_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_PNG_RAW_BYTES = 20 * 1024 * 1024;
 const MAX_PNG_JSON_BYTES = 28 * 1024 * 1024;
@@ -40,11 +42,37 @@ interface ServerOptions {
   openBrowser: boolean;
   exitOnClose: boolean;
   exitGraceMs: number;
+  sessionPingMs: number;
+  sessionStaleMs: number;
 }
 
 interface SessionTracker {
-  handleSessionRequest(req: http.IncomingMessage, res: http.ServerResponse): void;
+  handleRequest(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    rawPath: string,
+  ): void;
   closeAll(): void;
+}
+
+function parseIntFlag(
+  argv: string[],
+  flag: string,
+  defaultValue: number,
+  min: number,
+  max: number,
+): number {
+  const flagIndex = argv.indexOf(flag);
+  const raw =
+    flagIndex >= 0 && argv[flagIndex + 1] ? argv[flagIndex + 1] : undefined;
+  if (raw === undefined) {
+    return defaultValue;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isInteger(parsed) || parsed < min || parsed > max) {
+    throw new Error(`Invalid ${flag} value: ${raw}`);
+  }
+  return parsed;
 }
 
 function parseArgs(argv: string[]): ServerOptions {
@@ -63,20 +91,27 @@ function parseArgs(argv: string[]): ServerOptions {
     port = parsed;
   }
 
-  const graceFlagIndex = argv.indexOf('--exit-grace-ms');
-  const rawGrace =
-    graceFlagIndex >= 0 && argv[graceFlagIndex + 1]
-      ? argv[graceFlagIndex + 1]
-      : undefined;
-
-  let exitGraceMs = DEFAULT_EXIT_GRACE_MS;
-  if (rawGrace !== undefined) {
-    const parsed = Number.parseInt(rawGrace, 10);
-    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 60000) {
-      throw new Error(`Invalid exit grace ms: ${rawGrace}`);
-    }
-    exitGraceMs = parsed;
-  }
+  const exitGraceMs = parseIntFlag(
+    argv,
+    '--exit-grace-ms',
+    DEFAULT_EXIT_GRACE_MS,
+    0,
+    60000,
+  );
+  const sessionPingMs = parseIntFlag(
+    argv,
+    '--session-ping-ms',
+    DEFAULT_SESSION_PING_MS,
+    100,
+    60000,
+  );
+  const sessionStaleMs = parseIntFlag(
+    argv,
+    '--session-stale-ms',
+    DEFAULT_SESSION_STALE_MS,
+    300,
+    120000,
+  );
 
   return {
     port,
@@ -84,18 +119,46 @@ function parseArgs(argv: string[]): ServerOptions {
     openBrowser: argv.includes('--open'),
     exitOnClose: argv.includes('--exit-on-close'),
     exitGraceMs,
+    sessionPingMs,
+    sessionStaleMs,
   };
+}
+
+function extractQueryParam(
+  url: string | undefined,
+  key: string,
+): string | null {
+  if (!url) {
+    return null;
+  }
+  const queryIndex = url.indexOf('?');
+  if (queryIndex < 0) {
+    return null;
+  }
+  const params = new URLSearchParams(url.slice(queryIndex + 1));
+  const value = params.get(key)?.trim() ?? '';
+  return value.length > 0 && value.length <= 128 ? value : null;
+}
+
+interface SessionEntry {
+  clientId: string;
+  res: http.ServerResponse;
+  lastSeenAt: number;
+  cleanup: () => void;
 }
 
 function createSessionTracker(
   exitOnClose: boolean,
   exitGraceMs: number,
+  sessionPingMs: number,
+  sessionStaleMs: number,
   onAllSessionsClosed: () => void,
 ): SessionTracker {
-  const activeSessions = new Set<http.ServerResponse>();
+  const activeSessions = new Map<string, SessionEntry>();
   let hasConnectedClient = false;
   let shutdownTimer: NodeJS.Timeout | null = null;
   let isClosing = false;
+  let lastSweepAt = Date.now();
 
   const clearShutdownTimer = () => {
     if (shutdownTimer !== null) {
@@ -104,9 +167,118 @@ function createSessionTracker(
     }
   };
 
+  const scheduleShutdownIfIdle = () => {
+    if (isClosing || !hasConnectedClient || activeSessions.size > 0) {
+      return;
+    }
+    clearShutdownTimer();
+    shutdownTimer = setTimeout(() => {
+      shutdownTimer = null;
+      if (!isClosing && activeSessions.size === 0) {
+        onAllSessionsClosed();
+      }
+    }, exitGraceMs);
+  };
+
+  const removeSession = (
+    clientId: string,
+    expectedRes?: http.ServerResponse,
+    endResponse = false,
+  ) => {
+    const existing = activeSessions.get(clientId);
+    if (!existing) {
+      return;
+    }
+    if (expectedRes && existing.res !== expectedRes) {
+      return;
+    }
+    activeSessions.delete(clientId);
+    existing.cleanup();
+    if (endResponse && !existing.res.writableEnded && !existing.res.destroyed) {
+      existing.res.end();
+    }
+    scheduleShutdownIfIdle();
+  };
+
+  let sweepInterval: NodeJS.Timeout | null = null;
+  if (exitOnClose) {
+    sweepInterval = setInterval(() => {
+      const now = Date.now();
+      const gap = now - lastSweepAt;
+      lastSweepAt = now;
+
+      // Guard against OS sleep/hibernation waking timers up late
+      const sleepGapThreshold = Math.max(sessionPingMs * 3, 5000);
+      if (gap > sleepGapThreshold) {
+        for (const entry of activeSessions.values()) {
+          entry.lastSeenAt = now;
+        }
+        return;
+      }
+
+      for (const entry of Array.from(activeSessions.values())) {
+        if (entry.res.writableEnded || entry.res.destroyed) {
+          removeSession(entry.clientId, entry.res);
+          continue;
+        }
+
+        if (now - entry.lastSeenAt > sessionStaleMs) {
+          removeSession(entry.clientId, entry.res, true);
+          continue;
+        }
+
+        entry.res.write(
+          `event: ping\ndata: ${JSON.stringify({ clientId: entry.clientId })}\n\n`,
+          (err) => {
+            if (err) {
+              removeSession(entry.clientId, entry.res);
+            }
+          },
+        );
+      }
+    }, sessionPingMs);
+    sweepInterval.unref();
+  }
+
   return {
-    handleSessionRequest(req, res) {
+    handleRequest(req, res, rawPath) {
       const method = (req.method ?? 'GET').toUpperCase();
+
+      if (rawPath === '/api/session/pong') {
+        if (method !== 'POST') {
+          throw new HttpError(405, 'Method Not Allowed');
+        }
+        assertLocalOrigin(req);
+        const clientId = extractQueryParam(req.url, 'clientId');
+        if (clientId) {
+          const entry = activeSessions.get(clientId);
+          if (entry) {
+            entry.lastSeenAt = Date.now();
+          }
+        }
+        res.writeHead(204, { 'Cache-Control': 'no-store' });
+        res.end();
+        return;
+      }
+
+      if (rawPath === '/api/session/close') {
+        if (method !== 'POST') {
+          throw new HttpError(405, 'Method Not Allowed');
+        }
+        assertLocalOrigin(req);
+        const clientId = extractQueryParam(req.url, 'clientId');
+        if (clientId) {
+          removeSession(clientId, undefined, true);
+        }
+        res.writeHead(204, { 'Cache-Control': 'no-store' });
+        res.end();
+        return;
+      }
+
+      if (rawPath !== '/api/session') {
+        throw new HttpError(404, 'Not Found');
+      }
+
       if (method !== 'GET') {
         throw new HttpError(405, 'Method Not Allowed');
       }
@@ -125,6 +297,19 @@ function createSessionTracker(
         throw new HttpError(503, 'Server is shutting down');
       }
 
+      const clientId =
+        extractQueryParam(req.url, 'clientId') ?? crypto.randomUUID();
+
+      // Replace any previous connection for the same clientId
+      const previous = activeSessions.get(clientId);
+      if (previous) {
+        activeSessions.delete(clientId);
+        previous.cleanup();
+        if (!previous.res.writableEnded && !previous.res.destroyed) {
+          previous.res.end();
+        }
+      }
+
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
@@ -132,45 +317,46 @@ function createSessionTracker(
         'X-Accel-Buffering': 'no',
       });
       res.flushHeaders?.();
-      res.write('data: {"autoExit":true}\n\n');
+      res.write(
+        `data: ${JSON.stringify({ autoExit: true, clientId })}\n\n`,
+      );
 
-      activeSessions.add(res);
-      hasConnectedClient = true;
-      clearShutdownTimer();
-
-      const heartbeat = setInterval(() => {
-        if (!res.writableEnded && !res.destroyed) {
-          res.write(': ping\n\n');
-        }
-      }, SESSION_HEARTBEAT_MS);
-      heartbeat.unref();
-
+      const socket = req.socket;
       const onDisconnect = () => {
-        clearInterval(heartbeat);
-        if (!activeSessions.delete(res)) {
-          return;
-        }
-        if (!isClosing && hasConnectedClient && activeSessions.size === 0) {
-          clearShutdownTimer();
-          shutdownTimer = setTimeout(() => {
-            shutdownTimer = null;
-            if (!isClosing && activeSessions.size === 0) {
-              onAllSessionsClosed();
-            }
-          }, exitGraceMs);
-        }
+        removeSession(clientId, res);
       };
 
       res.on('close', onDisconnect);
       res.on('error', onDisconnect);
+      socket?.on('close', onDisconnect);
+
+      const entry: SessionEntry = {
+        clientId,
+        res,
+        lastSeenAt: Date.now(),
+        cleanup: () => {
+          res.off('close', onDisconnect);
+          res.off('error', onDisconnect);
+          socket?.off('close', onDisconnect);
+        },
+      };
+
+      activeSessions.set(clientId, entry);
+      hasConnectedClient = true;
+      clearShutdownTimer();
     },
 
     closeAll() {
       isClosing = true;
       clearShutdownTimer();
-      for (const sessionRes of activeSessions) {
-        if (!sessionRes.writableEnded && !sessionRes.destroyed) {
-          sessionRes.end();
+      if (sweepInterval !== null) {
+        clearInterval(sweepInterval);
+        sweepInterval = null;
+      }
+      for (const entry of activeSessions.values()) {
+        entry.cleanup();
+        if (!entry.res.writableEnded && !entry.res.destroyed) {
+          entry.res.end();
         }
       }
       activeSessions.clear();
@@ -185,20 +371,24 @@ function extractRawPath(url: string | undefined): string {
 }
 
 function openBrowserUrl(url: string): void {
-  if (process.platform === 'win32') {
-    execFile('cmd.exe', ['/c', 'start', '', url], (err) => {
-      if (err) {
-        console.warn(`[tier-studio] Could not auto-open browser: ${err.message}`);
-      }
-    });
-    return;
-  }
-  const cmd = process.platform === 'darwin' ? 'open' : 'xdg-open';
-  execFile(cmd, [url], (err) => {
-    if (err) {
-      console.warn(`[tier-studio] Could not auto-open browser: ${err.message}`);
-    }
+  const command =
+    process.platform === 'win32'
+      ? 'cmd.exe'
+      : process.platform === 'darwin'
+        ? 'open'
+        : 'xdg-open';
+  const args =
+    process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
+
+  const child = spawn(command, args, {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
   });
+  child.on('error', (err) => {
+    console.warn(`[tier-studio] Could not auto-open browser: ${err.message}`);
+  });
+  child.unref();
 }
 
 async function parseExportPayload(
@@ -457,9 +647,12 @@ export function createServer(
   return http.createServer((req, res) => {
     const rawPath = extractRawPath(req.url);
 
-    if (rawPath === '/api/session' && hooks?.sessionTracker) {
+    if (
+      (rawPath === '/api/session' || rawPath.startsWith('/api/session/')) &&
+      hooks?.sessionTracker
+    ) {
       try {
-        hooks.sessionTracker.handleSessionRequest(req, res);
+        hooks.sessionTracker.handleRequest(req, res, rawPath);
       } catch (err: unknown) {
         if (!res.headersSent) {
           sendError(res, err);
@@ -561,6 +754,8 @@ function main(): void {
   const sessionTracker = createSessionTracker(
     options.exitOnClose,
     options.exitGraceMs,
+    options.sessionPingMs,
+    options.sessionStaleMs,
     () => {
       shutdown('[tier-studio] All browser tabs closed. Stopping server...');
     },
